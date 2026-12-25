@@ -16,7 +16,7 @@ services:
       ADMIN_SESSION_TTL_SECONDS: 43200
 
       ALLOWED_ORIGINS: ""
-      PUBLIC_BASE_URL: https://otp.yourdomain.com
+      PUBLIC_BASE_URL: https://otp.thenicedev.xyz
 
       WHATSAPP_PROVIDER: baileys
       DEV_MODE: "false"
