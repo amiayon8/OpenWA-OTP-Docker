@@ -5,12 +5,7 @@ WORKDIR /app
 
 RUN corepack enable
 
-COPY package.json pnpm-lock.yaml ./
-
-# Explicitly allow required dependency build scripts
-RUN pnpm config set dangerouslyAllowAllBuilds false
-
-RUN pnpm approve-builds --global || true
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 
 RUN pnpm install --frozen-lockfile
 
