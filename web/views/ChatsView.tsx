@@ -1,17 +1,26 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Copy,
+  FileText,
   MessageSquare,
+  Paperclip,
   RefreshCw,
   Search,
   Send,
   Users,
+  X,
 } from 'lucide-react';
 import { Modal } from '../components/Modal';
-import { WhatsAppPreview } from '../components/WhatsAppPreview';
 import { apiRequest } from '../lib/api';
-import { cn, copyToClipboard, formatRelativeTime } from '../lib/utils';
-import type { SmsApp, WhatsAppChat, WhatsAppStatus } from '../types';
+import {
+  cn,
+  copyToClipboard,
+  fileToBase64,
+  formatClockTime,
+  formatRelativeTime,
+  inferMediaTypeFromMime,
+} from '../lib/utils';
+import type { MediaType, SmsApp, WhatsAppChat, WhatsAppMessage, WhatsAppStatus } from '../types';
 
 interface ChatsViewProps {
   apps: SmsApp[];
@@ -37,10 +46,19 @@ export function ChatsView({
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
 
-  const [composeTarget, setComposeTarget] = useState<WhatsAppChat | null>(null);
+  const [activeChat, setActiveChat] = useState<WhatsAppChat | null>(null);
+  const [messages, setMessages] = useState<WhatsAppMessage[]>([]);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+
   const [selectedAppId, setSelectedAppId] = useState(apps[0]?.id || '');
   const [messageText, setMessageText] = useState('');
   const [rawMode, setRawMode] = useState(false);
+  const [mediaType, setMediaType] = useState<MediaType>('document');
+  const [mediaUrl, setMediaUrl] = useState('');
+  const [mediaBase64, setMediaBase64] = useState('');
+  const [mediaFileName, setMediaFileName] = useState('');
+  const [mediaMime, setMediaMime] = useState('');
+  const [showAttach, setShowAttach] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendResult, setSendResult] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
 
@@ -71,6 +89,57 @@ export function ChatsView({
     loadChats(false);
   }, [loadChats]);
 
+  const loadMessages = useCallback(async (chat: WhatsAppChat) => {
+    setLoadingMessages(true);
+    try {
+      const qs = chat.senderId && chat.senderId !== 'dev' ? `?senderId=${encodeURIComponent(chat.senderId)}` : '';
+      const res = await apiRequest<{ ok: boolean; messages: WhatsAppMessage[] }>(
+        `/api/admin/chats/${encodeURIComponent(chat.id)}/messages${qs}`
+      );
+      setMessages(res.messages || []);
+    } catch {
+      setMessages([]);
+    } finally {
+      setLoadingMessages(false);
+    }
+  }, []);
+
+  const openChatThread = (chat: WhatsAppChat) => {
+    setActiveChat(chat);
+    setMessageText('');
+    setRawMode(false);
+    setMediaUrl('');
+    setMediaBase64('');
+    setMediaFileName('');
+    setMediaMime('');
+    setShowAttach(false);
+    setSendResult(null);
+    loadMessages(chat);
+  };
+
+  const handleFilePick = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 15 * 1024 * 1024) {
+      setSendResult({ text: 'File size must be 15 MB or less.', tone: 'err' });
+      return;
+    }
+    const b64 = await fileToBase64(file);
+    setMediaBase64(b64);
+    setMediaUrl('');
+    setMediaFileName(file.name);
+    setMediaMime(file.type || 'application/octet-stream');
+    setMediaType(inferMediaTypeFromMime(file.type || ''));
+    setSendResult(null);
+  };
+
+  const clearAttachment = () => {
+    setMediaUrl('');
+    setMediaBase64('');
+    setMediaFileName('');
+    setMediaMime('');
+  };
+
   const filteredChats = useMemo(() => {
     const q = query.trim().toLowerCase();
     return chats.filter((c) => {
@@ -87,39 +156,44 @@ export function ChatsView({
 
   const groupCount = useMemo(() => chats.filter((c) => c.isGroup).length, [chats]);
   const directCount = useMemo(() => chats.filter((c) => !c.isGroup).length, [chats]);
-
   const activeApp = apps.find((a) => a.id === selectedAppId) || apps[0] || null;
-
-  const openCompose = (chat: WhatsAppChat) => {
-    setComposeTarget(chat);
-    setMessageText('');
-    setRawMode(false);
-    setSendResult(null);
-  };
+  const hasAttachment = Boolean(mediaUrl.trim() || mediaBase64);
 
   const handleSendToChat = async (e: FormEvent) => {
     e.preventDefault();
-    if (!composeTarget || !activeApp) return;
+    if (!activeChat || !activeApp) return;
     setSending(true);
     setSendResult(null);
     try {
+      const payload: Record<string, unknown> = {
+        to: activeChat.id,
+        senderId: activeChat.senderId !== 'dev' ? activeChat.senderId : undefined,
+        message: messageText.trim(),
+        raw: rawMode,
+      };
+      if (hasAttachment) {
+        payload.mediaType = mediaType;
+        if (mediaBase64) payload.mediaBase64 = mediaBase64;
+        else if (mediaUrl.trim()) payload.mediaUrl = mediaUrl.trim();
+        if (mediaFileName) payload.fileName = mediaFileName;
+        if (mediaMime) payload.mimetype = mediaMime;
+      }
+
       const res = await apiRequest<{ ok: boolean; message?: string }>(
         `/api/admin/apps/${activeApp.id}/test-send`,
         {
           method: 'POST',
-          body: JSON.stringify({
-            to: composeTarget.id,
-            senderId: composeTarget.senderId !== 'dev' ? composeTarget.senderId : undefined,
-            message: messageText.trim(),
-            raw: rawMode,
-          }),
+          body: JSON.stringify(payload),
         }
       );
       setSendResult({
-        text: res.message || `Sent to ${composeTarget.name}`,
+        text: res.message || `Sent to ${activeChat.name}`,
         tone: 'ok',
       });
       setMessageText('');
+      clearAttachment();
+      setShowAttach(false);
+      await loadMessages(activeChat);
       onActivityChanged();
     } catch (err) {
       setSendResult({
@@ -278,11 +352,11 @@ export function ChatsView({
                 <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
                   <button
                     type="button"
-                    onClick={() => openCompose(chat)}
+                    onClick={() => openChatThread(chat)}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-emerald-700 active:scale-[0.98]"
                   >
-                    <Send className="size-3.5" aria-hidden="true" />
-                    Message
+                    <MessageSquare className="size-3.5" aria-hidden="true" />
+                    Open Chat
                   </button>
                 </div>
               </div>
@@ -292,84 +366,204 @@ export function ChatsView({
       </section>
 
       <Modal
-        open={Boolean(composeTarget)}
-        onClose={() => setComposeTarget(null)}
+        open={Boolean(activeChat)}
+        onClose={() => setActiveChat(null)}
         size="lg"
-        title={composeTarget ? `Message ${composeTarget.name}` : 'Send Message'}
-        description={composeTarget?.id}
+        title={activeChat ? activeChat.name : 'Chat'}
+        description={activeChat?.id}
         dismissable={!sending}
       >
-        {!activeApp ? (
-          <div className="flex flex-col items-center py-6 text-center">
-            <p className="text-[13.5px] text-zinc-600">
-              Create an app first to send messages from the console.
-            </p>
+        <div className="flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[12px] font-semibold text-zinc-500">
+              Recent Messages ({messages.length})
+            </span>
             <button
               type="button"
-              onClick={() => {
-                setComposeTarget(null);
-                onCreateApp();
-              }}
-              className="mt-3 rounded-lg bg-emerald-600 px-4 py-2 text-[13px] font-semibold text-white hover:bg-emerald-700"
+              disabled={loadingMessages}
+              onClick={() => activeChat && loadMessages(activeChat)}
+              className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-100"
             >
-              Create App
+              <RefreshCw className={cn('size-3', loadingMessages && 'animate-spin')} />
+              Refresh
             </button>
           </div>
-        ) : (
-          <form
-            onSubmit={handleSendToChat}
-            className="grid gap-5 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]"
-          >
-            <div className="flex flex-col gap-3.5 min-w-0">
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="chat-send-app" className="text-[12.5px] font-semibold text-zinc-700">
-                  App Endpoint
-                </label>
+
+          <div className="max-h-64 overflow-y-auto rounded-xl border border-zinc-200 bg-[#ebe6de] p-3.5">
+            {loadingMessages ? (
+              <p className="m-0 py-8 text-center text-[13px] text-zinc-500">Loading messages…</p>
+            ) : messages.length === 0 ? (
+              <p className="m-0 py-8 text-center text-[13px] text-zinc-600">
+                No cached messages yet. New incoming and outgoing messages appear here automatically.
+              </p>
+            ) : (
+              <div className="flex flex-col gap-2">
+                {messages.map((msg) => (
+                  <div
+                    key={msg.id}
+                    className={cn(
+                      'max-w-[85%] rounded-xl px-3 py-2 text-[13px] shadow-2xs',
+                      msg.fromMe
+                        ? 'ml-auto rounded-tr-xs bg-[#d9fdd3] text-zinc-900'
+                        : 'mr-auto rounded-tl-xs bg-white text-zinc-900'
+                    )}
+                  >
+                    {!msg.fromMe && msg.senderName && (
+                      <div className="mb-0.5 text-[11px] font-semibold text-emerald-700">
+                        {msg.senderName}
+                      </div>
+                    )}
+                    {msg.media && (
+                      <div className="mb-1 flex items-center gap-1.5 rounded-md bg-black/5 px-2 py-1 text-[11.5px] font-medium text-zinc-800">
+                        <FileText className="size-3.5 shrink-0 text-emerald-700" aria-hidden="true" />
+                        <span className="truncate">
+                          {msg.media.fileName || msg.type.toUpperCase()}
+                        </span>
+                      </div>
+                    )}
+                    {msg.text && <p className="m-0 whitespace-pre-wrap break-words">{msg.text}</p>}
+                    <div className="mt-1 text-right text-[10px] text-zinc-500 tabular-nums">
+                      {formatClockTime(msg.timestamp)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {!activeApp ? (
+            <div className="flex flex-col items-center rounded-xl border border-dashed border-zinc-200 py-5 text-center">
+              <p className="text-[13px] text-zinc-600">
+                Create an app first to send messages from the console.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveChat(null);
+                  onCreateApp();
+                }}
+                className="mt-2.5 rounded-lg bg-emerald-600 px-4 py-2 text-[13px] font-semibold text-white hover:bg-emerald-700"
+              >
+                Create App
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={handleSendToChat} className="flex flex-col gap-3 border-t border-zinc-100 pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <select
-                  id="chat-send-app"
+                  aria-label="Select app endpoint"
                   value={activeApp.id}
                   onChange={(e) => setSelectedAppId(e.target.value)}
-                  className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[13.5px] text-zinc-900 focus:border-emerald-600"
+                  className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-[12.5px] text-zinc-900 focus:border-emerald-600"
                 >
                   {apps.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.name} (/apps/{a.slug})
+                      App: {a.name}
                     </option>
                   ))}
                 </select>
+
+                <div className="flex items-center gap-3">
+                  <label className="flex cursor-pointer items-center gap-1.5 text-[12px] text-zinc-700">
+                    <input
+                      type="checkbox"
+                      checked={rawMode}
+                      onChange={(e) => setRawMode(e.target.checked)}
+                      className="size-3.5 rounded accent-emerald-600"
+                    />
+                    <span>Raw</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowAttach((v) => !v)}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors',
+                      showAttach || hasAttachment
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                        : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
+                    )}
+                  >
+                    <Paperclip className="size-3.5" aria-hidden="true" />
+                    {hasAttachment ? 'Attached' : 'Attach'}
+                  </button>
+                </div>
               </div>
 
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="chat-send-msg" className="text-[12.5px] font-semibold text-zinc-700">
-                  Message
-                </label>
+              {showAttach && (
+                <div className="flex flex-col gap-2.5 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <select
+                      aria-label="Media type"
+                      value={mediaType}
+                      onChange={(e) => setMediaType(e.target.value as MediaType)}
+                      className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-[12.5px] text-zinc-900"
+                    >
+                      <option value="document">Document (PDF, DOCX, etc.)</option>
+                      <option value="image">Image (JPG, PNG, WebP)</option>
+                      <option value="video">Video (MP4)</option>
+                      <option value="audio">Audio (MP3, OGG)</option>
+                    </select>
+                    <input
+                      type="file"
+                      onChange={handleFilePick}
+                      className="text-[12px] text-zinc-600 file:mr-2 file:rounded-md file:border-0 file:bg-emerald-600 file:px-2.5 file:py-1 file:text-[12px] file:font-semibold file:text-white"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="url"
+                      value={mediaUrl}
+                      onChange={(e) => {
+                        setMediaUrl(e.target.value);
+                        setMediaBase64('');
+                      }}
+                      placeholder="Or paste public https:// media URL..."
+                      className="flex-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-[12.5px] text-zinc-900"
+                    />
+                    {hasAttachment && (
+                      <button
+                        type="button"
+                        onClick={clearAttachment}
+                        aria-label="Clear attachment"
+                        className="grid size-8 place-items-center rounded-lg border border-zinc-200 bg-white text-zinc-500 hover:text-red-600"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  {mediaFileName && (
+                    <p className="m-0 truncate text-[11.5px] font-medium text-emerald-700">
+                      File ready: {mediaFileName}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div className="flex items-end gap-2">
                 <textarea
-                  id="chat-send-msg"
-                  rows={5}
+                  rows={2}
                   maxLength={4096}
-                  required
+                  required={!hasAttachment}
                   value={messageText}
                   onChange={(e) => setMessageText(e.target.value)}
-                  placeholder="Write your WhatsApp message..."
-                  className="w-full resize-y rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-[13.5px] text-zinc-900 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                  placeholder={hasAttachment ? 'Optional caption...' : 'Type a message...'}
+                  className="flex-1 resize-none rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[13.5px] text-zinc-900 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
                 />
+                <button
+                  type="submit"
+                  disabled={sending}
+                  className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-[13px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-55"
+                >
+                  <Send className="size-3.5" aria-hidden="true" />
+                  {sending ? 'Sending…' : 'Send'}
+                </button>
               </div>
-
-              <label className="flex cursor-pointer items-center gap-2 text-[13px] text-zinc-700">
-                <input
-                  type="checkbox"
-                  checked={rawMode}
-                  onChange={(e) => setRawMode(e.target.checked)}
-                  className="size-4 rounded accent-emerald-600"
-                />
-                <span>Send raw message (bypass template)</span>
-              </label>
 
               {sendResult && (
                 <p
                   role="status"
                   className={cn(
-                    'rounded-lg border px-3 py-2 text-[13px] font-medium',
+                    'm-0 rounded-lg border px-3 py-2 text-[12.5px] font-medium',
                     sendResult.tone === 'ok'
                       ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
                       : 'border-red-200 bg-red-50 text-red-700'
@@ -378,37 +572,9 @@ export function ChatsView({
                   {sendResult.text}
                 </p>
               )}
-
-              <div className="mt-auto flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setComposeTarget(null)}
-                  className="rounded-lg border border-zinc-300 bg-white px-4 py-2 text-[13px] font-semibold text-zinc-800 hover:bg-zinc-50"
-                >
-                  Close
-                </button>
-                <button
-                  type="submit"
-                  disabled={sending}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-[13px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-55"
-                >
-                  <Send className="size-3.5" aria-hidden="true" />
-                  {sending ? 'Sending…' : 'Send'}
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2.5 min-w-0">
-              <span className="text-[12.5px] font-semibold text-zinc-700">Preview</span>
-              <WhatsAppPreview
-                template={activeApp.messageTemplate}
-                appName={activeApp.name}
-                sampleMessage={messageText}
-                raw={rawMode}
-              />
-            </div>
-          </form>
-        )}
+            </form>
+          )}
+        </div>
       </Modal>
     </div>
   );

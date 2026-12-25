@@ -362,9 +362,51 @@ export function DocsView({ apps, baseUrl, onCopied }: DocsViewProps) {
         />
       </section>
 
+      <section className="flex w-full min-w-0 flex-col gap-3 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-xs sm:p-5">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-700">
+              POST
+            </span>
+            <h2 className="m-0 text-[15px] font-semibold text-zinc-900">Send Media &amp; Documents</h2>
+          </div>
+          <p className="mt-1 break-all font-mono text-[12px] text-zinc-600">
+            /api/v1/apps/{slug}/send-media
+          </p>
+          <p className="mt-1 text-[13px] text-zinc-500">
+            Sends an <span className="font-mono text-zinc-700">image</span>,{' '}
+            <span className="font-mono text-zinc-700">video</span>,{' '}
+            <span className="font-mono text-zinc-700">audio</span>, or{' '}
+            <span className="font-mono text-zinc-700">document</span> (PDF, DOCX, etc.) via{' '}
+            <span className="font-mono text-zinc-700">mediaUrl</span> or{' '}
+            <span className="font-mono text-zinc-700">mediaBase64</span>. Works for both phone numbers and group JIDs.
+          </p>
+        </div>
+
+        <CodeCard
+          title="Request (Document via URL)"
+          badge="POST"
+          code={[
+            `curl -X POST "${baseUrl}/api/v1/apps/${slug}/send-media" \\`,
+            `  -H "Content-Type: application/json" \\`,
+            `  -H "x-api-key: wa_live_YOUR_SECRET_KEY" \\`,
+            `  -d '{"phone": "919876543210", "mediaType": "document", "mediaUrl": "https://example.com/invoice.pdf", "fileName": "invoice.pdf", "caption": "Your invoice is attached."}'`,
+          ].join('\n')}
+          onCopied={onCopied}
+        />
+      </section>
+
       <section className="w-full min-w-0 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-xs sm:p-5">
         <h2 className="m-0 text-[15px] font-semibold text-zinc-900">Other Endpoints</h2>
         <div className="mt-3 divide-y divide-zinc-100">
+          <div className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <span className="break-all font-mono text-[12.5px] font-medium text-zinc-900">
+              GET /api/v1/apps/{slug}/chats/:chatId/messages
+            </span>
+            <span className="text-[12.5px] text-zinc-500">
+              Retrieve recent messages from a chat or group (<span className="font-mono">?limit=50</span>)
+            </span>
+          </div>
           <div className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-center sm:justify-between">
             <span className="break-all font-mono text-[12.5px] font-medium text-zinc-900">
               GET /api/v1/apps/{slug}/groups

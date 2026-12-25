@@ -160,6 +160,63 @@ export function startRecipientCooldown(phone, cooldownSeconds = 0) {
   recipientCooldowns.set(phone, Date.now() + cooldownSeconds * 1000);
 }
 
+const ALLOWED_MEDIA_TYPES = new Set(['image', 'video', 'audio', 'document']);
+
+export function parseMediaPayload(payload = {}) {
+  const rawType = String(payload?.mediaType || '').trim().toLowerCase();
+  const rawUrl = String(payload?.mediaUrl || payload?.url || '').trim();
+  const rawBase64 = String(payload?.mediaBase64 || payload?.base64 || '').trim();
+
+  if (!rawType && !rawUrl && !rawBase64) {
+    return { ok: true, media: null };
+  }
+
+  const type = ALLOWED_MEDIA_TYPES.has(rawType) ? rawType : 'document';
+
+  if (!rawUrl && !rawBase64) {
+    return { ok: false, error: 'Provide either "mediaUrl" or "mediaBase64" when sending media.' };
+  }
+
+  let url = '';
+  let base64 = '';
+  let detectedMime = '';
+
+  if (rawUrl) {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return { ok: false, error: 'mediaUrl must use http:// or https://.' };
+      }
+      url = parsed.toString();
+    } catch {
+      return { ok: false, error: 'Provide a valid mediaUrl.' };
+    }
+  } else if (rawBase64) {
+    const dataUrlMatch = /^data:([^;]+);base64,(.+)$/i.exec(rawBase64);
+    if (dataUrlMatch) {
+      detectedMime = dataUrlMatch[1];
+      base64 = dataUrlMatch[2].replace(/\s+/g, '');
+    } else {
+      base64 = rawBase64.replace(/\s+/g, '');
+    }
+    if (!base64 || base64.length > 22_000_000) {
+      return { ok: false, error: 'Invalid or oversized base64 media payload (max ~15MB).' };
+    }
+  }
+
+  return {
+    ok: true,
+    media: {
+      type,
+      url: url || null,
+      base64: base64 || null,
+      mimetype: String(payload?.mimetype || detectedMime || '').trim().slice(0, 120) || null,
+      fileName: String(payload?.fileName || payload?.filename || '').trim().slice(0, 160) || null,
+      ptt: Boolean(payload?.ptt),
+    },
+  };
+}
+
 export function getBulkLimit() {
   return MAX_BULK_RECIPIENTS;
 }

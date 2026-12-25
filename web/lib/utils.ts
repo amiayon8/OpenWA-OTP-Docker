@@ -140,6 +140,22 @@ export async function copyToClipboard(text: string): Promise<boolean> {
   }
 }
 
+export function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(new Error('Failed to read file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function inferMediaTypeFromMime(mime: string): 'image' | 'video' | 'audio' | 'document' {
+  if (mime.startsWith('image/')) return 'image';
+  if (mime.startsWith('video/')) return 'video';
+  if (mime.startsWith('audio/')) return 'audio';
+  return 'document';
+}
+
 export function formatRelativeTime(iso: string | null): string {
   if (!iso) return 'Never';
   const diffSec = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
@@ -152,6 +168,7 @@ export function formatRelativeTime(iso: string | null): string {
 export const EVENT_META: Record<string, { label: string; tone: 'ok' | 'warn' | 'err' | 'neutral' }> = {
   sms_sent: { label: 'SMS Sent', tone: 'ok' },
   group_sent: { label: 'Group Sent', tone: 'ok' },
+  media_sent: { label: 'Media Sent', tone: 'ok' },
   bulk_sent: { label: 'Bulk Sent', tone: 'ok' },
   send_failed: { label: 'Send Failed', tone: 'err' },
   invalid_key: { label: 'Blocked Key', tone: 'err' },

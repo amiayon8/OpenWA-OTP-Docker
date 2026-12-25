@@ -1,9 +1,15 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Plus, Send, Users } from 'lucide-react';
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Paperclip, Plus, Send, Users, X } from 'lucide-react';
 import { WhatsAppPreview } from '../components/WhatsAppPreview';
 import { ApiError, apiRequest } from '../lib/api';
-import { cn, extractTemplateVariables, mergeTemplate } from '../lib/utils';
-import type { SmsApp, WhatsAppGroup } from '../types';
+import {
+  cn,
+  extractTemplateVariables,
+  fileToBase64,
+  inferMediaTypeFromMime,
+  mergeTemplate,
+} from '../lib/utils';
+import type { MediaType, SmsApp, WhatsAppGroup } from '../types';
 
 interface TestConsoleViewProps {
   apps: SmsApp[];
@@ -29,6 +35,12 @@ export function TestConsoleView({
   const [message, setMessage] = useState('Hello! Your order #1042 has been dispatched.');
   const [variables, setVariables] = useState<Record<string, string>>({});
   const [rawMode, setRawMode] = useState(false);
+  const [showAttach, setShowAttach] = useState(false);
+  const [mediaType, setMediaType] = useState<MediaType>('document');
+  const [mediaUrl, setMediaUrl] = useState('');
+  const [mediaBase64, setMediaBase64] = useState('');
+  const [mediaFileName, setMediaFileName] = useState('');
+  const [mediaMime, setMediaMime] = useState('');
   const [sending, setSending] = useState(false);
   const [sendMsg, setSendMsg] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
   const [lastStatus, setLastStatus] = useState('—');
@@ -99,6 +111,31 @@ export function TestConsoleView({
     raw: rawMode,
   });
 
+  const hasAttachment = Boolean(mediaUrl.trim() || mediaBase64);
+
+  const handleFilePick = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 15 * 1024 * 1024) {
+      setSendMsg({ text: 'File size must be 15 MB or less.', tone: 'err' });
+      return;
+    }
+    const b64 = await fileToBase64(file);
+    setMediaBase64(b64);
+    setMediaUrl('');
+    setMediaFileName(file.name);
+    setMediaMime(file.type || 'application/octet-stream');
+    setMediaType(inferMediaTypeFromMime(file.type || ''));
+    setSendMsg(null);
+  };
+
+  const clearAttachment = () => {
+    setMediaUrl('');
+    setMediaBase64('');
+    setMediaFileName('');
+    setMediaMime('');
+  };
+
   const handleSend = async (e: FormEvent) => {
     e.preventDefault();
     setSending(true);
@@ -118,7 +155,7 @@ export function TestConsoleView({
           ? `/api/admin/apps/${activeApp.id}/test-send-bulk`
           : `/api/admin/apps/${activeApp.id}/test-send`;
 
-      const body =
+      const body: Record<string, unknown> =
         mode === 'bulk'
           ? {
               phones: parsedBulkPhones,
@@ -132,6 +169,14 @@ export function TestConsoleView({
               variables: payloadVars,
               raw: rawMode,
             };
+
+      if (hasAttachment) {
+        body.mediaType = mediaType;
+        if (mediaBase64) body.mediaBase64 = mediaBase64;
+        else if (mediaUrl.trim()) body.mediaUrl = mediaUrl.trim();
+        if (mediaFileName) body.fileName = mediaFileName;
+        if (mediaMime) body.mimetype = mediaMime;
+      }
 
       const data = await apiRequest<Record<string, unknown>>(url, {
         method: 'POST',
@@ -310,24 +355,90 @@ export function TestConsoleView({
                 id="test-message"
                 rows={4}
                 maxLength={4096}
-                required={rawMode || templateVars.length === 0}
+                required={!hasAttachment && (rawMode || templateVars.length === 0)}
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                placeholder="Type the message you want to send..."
+                placeholder={hasAttachment ? 'Optional caption...' : 'Type the message you want to send...'}
                 className="w-full resize-y rounded-lg border border-zinc-300 bg-white px-3.5 py-2.5 text-[13.5px] leading-relaxed text-zinc-900 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
               />
             </div>
           )}
 
-          <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-zinc-700">
-            <input
-              type="checkbox"
-              checked={rawMode}
-              onChange={(e) => setRawMode(e.target.checked)}
-              className="size-4 rounded accent-emerald-600"
-            />
-            <span>Send raw message (bypass app template wrapper)</span>
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-zinc-700">
+              <input
+                type="checkbox"
+                checked={rawMode}
+                onChange={(e) => setRawMode(e.target.checked)}
+                className="size-4 rounded accent-emerald-600"
+              />
+              <span>Send raw message (bypass template)</span>
+            </label>
+
+            <button
+              type="button"
+              onClick={() => setShowAttach((v) => !v)}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors',
+                showAttach || hasAttachment
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                  : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
+              )}
+            >
+              <Paperclip className="size-3.5" aria-hidden="true" />
+              {hasAttachment ? 'Media Attached' : 'Attach Media / Doc'}
+            </button>
+          </div>
+
+          {showAttach && (
+            <div className="flex flex-col gap-2.5 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <select
+                  aria-label="Media type"
+                  value={mediaType}
+                  onChange={(e) => setMediaType(e.target.value as MediaType)}
+                  className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-[12.5px] text-zinc-900"
+                >
+                  <option value="document">Document (PDF, DOCX, etc.)</option>
+                  <option value="image">Image (JPG, PNG, WebP)</option>
+                  <option value="video">Video (MP4)</option>
+                  <option value="audio">Audio (MP3, OGG)</option>
+                </select>
+                <input
+                  type="file"
+                  onChange={handleFilePick}
+                  className="text-[12px] text-zinc-600 file:mr-2 file:rounded-md file:border-0 file:bg-emerald-600 file:px-2.5 file:py-1 file:text-[12px] file:font-semibold file:text-white"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="url"
+                  value={mediaUrl}
+                  onChange={(e) => {
+                    setMediaUrl(e.target.value);
+                    setMediaBase64('');
+                  }}
+                  placeholder="Or paste public https:// media URL..."
+                  className="flex-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-[12.5px] text-zinc-900"
+                />
+                {hasAttachment && (
+                  <button
+                    type="button"
+                    onClick={clearAttachment}
+                    aria-label="Clear attachment"
+                    className="grid size-8 place-items-center rounded-lg border border-zinc-200 bg-white text-zinc-500 hover:text-red-600"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                )}
+              </div>
+              {mediaFileName && (
+                <p className="m-0 truncate text-[11.5px] font-medium text-emerald-700">
+                  File ready: {mediaFileName}
+                </p>
+              )}
+            </div>
+          )}
 
           <button
             type="submit"
@@ -377,6 +488,14 @@ export function TestConsoleView({
           sampleMessage={message}
           variables={variables}
           raw={rawMode}
+          media={
+            hasAttachment
+              ? {
+                  type: mediaType,
+                  label: mediaFileName || mediaUrl || `${mediaType} attachment`,
+                }
+              : null
+          }
         />
 
         <div className="w-full min-w-0 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">

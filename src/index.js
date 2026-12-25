@@ -45,6 +45,7 @@ import {
 import {
   resolveTarget,
   buildSmsText,
+  parseMediaPayload,
   checkRecipientCooldown,
   startRecipientCooldown,
   getBulkLimit,
@@ -60,6 +61,7 @@ import {
   removeSender,
   listGroups,
   listChats,
+  listChatMessages,
   sendWhatsAppMessage,
 } from './whatsapp.js';
 
@@ -80,7 +82,7 @@ app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(securityHeadersMiddleware);
 app.use(corsMiddleware);
-app.use(express.json({ limit: '128kb' }));
+app.use(express.json({ limit: '25mb' }));
 app.use(express.static(DIST_DIR));
 
 function extractApiKey(req) {
@@ -170,36 +172,67 @@ async function handleSendSmsForApp(targetApp, payload, res, { isAdminTest = fals
     });
   }
 
-  const built = buildSmsText({
-    targetApp,
-    message: payload?.message,
-    variables: payload?.variables,
-    raw: payload?.raw === true,
-    spintaxEnabled: settings.spintaxEnabled,
-  });
+  const parsedMedia = parseMediaPayload(payload);
+  if (!parsedMedia.ok) {
+    return res.status(400).json({ ok: false, error: parsedMedia.error });
+  }
 
-  if (!built.ok) {
-    return res.status(400).json({ ok: false, error: built.error });
+  const captionOrMessage = payload?.caption ?? payload?.message;
+  let finalText = '';
+  if (parsedMedia.media) {
+    if (captionOrMessage || (payload?.variables && Object.keys(payload.variables).length > 0)) {
+      const built = buildSmsText({
+        targetApp,
+        message: captionOrMessage,
+        variables: payload?.variables,
+        raw: payload?.raw === true,
+        spintaxEnabled: settings.spintaxEnabled,
+      });
+      if (!built.ok) {
+        return res.status(400).json({ ok: false, error: built.error });
+      }
+      finalText = built.text;
+    }
+  } else {
+    const built = buildSmsText({
+      targetApp,
+      message: captionOrMessage,
+      variables: payload?.variables,
+      raw: payload?.raw === true,
+      spintaxEnabled: settings.spintaxEnabled,
+    });
+    if (!built.ok) {
+      return res.status(400).json({ ok: false, error: built.error });
+    }
+    finalText = built.text;
   }
 
   try {
     const result = await sendWhatsAppMessage({
       to: resolved.target,
-      text: built.text,
+      text: finalText,
+      media: parsedMedia.media,
       senderId: payload?.senderId || null,
     });
     startRecipientCooldown(resolved.target, settings.recipientCooldownSeconds);
     recordAppStat(targetApp.id, 'sent');
+    const eventName = parsedMedia.media
+      ? 'media_sent'
+      : resolved.isGroup
+        ? 'group_sent'
+        : 'sms_sent';
     addLog({
       appId: targetApp.id,
       appName: targetApp.name,
       senderLabel: result.senderLabel || '',
-      event: resolved.isGroup ? 'group_sent' : 'sms_sent',
+      event: eventName,
       status: 'ok',
       phone: resolved.isJid ? '' : resolved.target,
-      detail: resolved.isGroup
-        ? `Group (${built.text.length} chars)`
-        : `${built.text.length} chars`,
+      detail: parsedMedia.media
+        ? `${parsedMedia.media.type}${parsedMedia.media.fileName ? `: ${parsedMedia.media.fileName}` : ''}`
+        : resolved.isGroup
+          ? `Group (${finalText.length} chars)`
+          : `${finalText.length} chars`,
     });
 
     return res.json({
@@ -207,6 +240,7 @@ async function handleSendSmsForApp(targetApp, payload, res, { isAdminTest = fals
       app: targetApp.slug,
       to: resolved.display,
       isGroup: resolved.isGroup,
+      mediaType: parsedMedia.media?.type || null,
       message: `Message sent to ${resolved.display} on WhatsApp.`,
       messageId: result.id,
       ...(isAdminTest && result.senderLabel ? { sender: result.senderLabel } : {}),
@@ -269,16 +303,39 @@ async function handleSendBulkSmsForApp(targetApp, payload, res) {
     });
   }
 
-  const built = buildSmsText({
-    targetApp,
-    message: payload?.message,
-    variables: payload?.variables,
-    raw: payload?.raw === true,
-    spintaxEnabled: settings.spintaxEnabled,
-  });
+  const parsedMedia = parseMediaPayload(payload);
+  if (!parsedMedia.ok) {
+    return res.status(400).json({ ok: false, error: parsedMedia.error });
+  }
 
-  if (!built.ok) {
-    return res.status(400).json({ ok: false, error: built.error });
+  const captionOrMessage = payload?.caption ?? payload?.message;
+  let finalText = '';
+  if (parsedMedia.media) {
+    if (captionOrMessage || (payload?.variables && Object.keys(payload.variables).length > 0)) {
+      const built = buildSmsText({
+        targetApp,
+        message: captionOrMessage,
+        variables: payload?.variables,
+        raw: payload?.raw === true,
+        spintaxEnabled: settings.spintaxEnabled,
+      });
+      if (!built.ok) {
+        return res.status(400).json({ ok: false, error: built.error });
+      }
+      finalText = built.text;
+    }
+  } else {
+    const built = buildSmsText({
+      targetApp,
+      message: captionOrMessage,
+      variables: payload?.variables,
+      raw: payload?.raw === true,
+      spintaxEnabled: settings.spintaxEnabled,
+    });
+    if (!built.ok) {
+      return res.status(400).json({ ok: false, error: built.error });
+    }
+    finalText = built.text;
   }
 
   const results = [];
@@ -300,7 +357,8 @@ async function handleSendBulkSmsForApp(targetApp, payload, res) {
     try {
       const result = await sendWhatsAppMessage({
         to: item.target,
-        text: built.text,
+        text: finalText,
+        media: parsedMedia.media,
         senderId: payload?.senderId || null,
       });
       startRecipientCooldown(item.target, settings.recipientCooldownSeconds);
@@ -481,6 +539,10 @@ app.post('/api/v1/apps/:slug/send-group', enforceApiIpAllowlist, sendLimiter, au
   handleSendSmsForApp(req.targetApp, req.body, res);
 });
 
+app.post('/api/v1/apps/:slug/send-media', enforceApiIpAllowlist, sendLimiter, authenticateAppSlug, (req, res) => {
+  handleSendSmsForApp(req.targetApp, req.body, res);
+});
+
 app.get('/api/v1/apps/:slug/groups', enforceApiIpAllowlist, authenticateAppSlug, async (req, res) => {
   try {
     const groups = await listGroups({
@@ -506,6 +568,19 @@ app.get('/api/v1/apps/:slug/chats', enforceApiIpAllowlist, authenticateAppSlug, 
   }
 });
 
+app.get('/api/v1/apps/:slug/chats/:chatId/messages', enforceApiIpAllowlist, authenticateAppSlug, async (req, res) => {
+  try {
+    const messages = await listChatMessages({
+      chatId: decodeURIComponent(req.params.chatId),
+      senderId: req.query.senderId || null,
+      limit: req.query.limit || 50,
+    });
+    res.json({ ok: true, chatId: decodeURIComponent(req.params.chatId), count: messages.length, messages });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: err?.message || 'Failed to fetch chat messages.' });
+  }
+});
+
 app.post('/api/v1/send', enforceApiIpAllowlist, sendLimiter, authenticateByKeyOnly, (req, res) => {
   handleSendSmsForApp(req.targetApp, req.body, res);
 });
@@ -519,6 +594,10 @@ app.post('/api/v1/send-bulk', enforceApiIpAllowlist, bulkLimiter, authenticateBy
 });
 
 app.post('/api/v1/send-group', enforceApiIpAllowlist, sendLimiter, authenticateByKeyOnly, (req, res) => {
+  handleSendSmsForApp(req.targetApp, req.body, res);
+});
+
+app.post('/api/v1/send-media', enforceApiIpAllowlist, sendLimiter, authenticateByKeyOnly, (req, res) => {
   handleSendSmsForApp(req.targetApp, req.body, res);
 });
 
@@ -544,6 +623,19 @@ app.get('/api/v1/chats', enforceApiIpAllowlist, authenticateByKeyOnly, async (re
     res.json({ ok: true, count: chats.length, chats });
   } catch (err) {
     res.status(502).json({ ok: false, error: err?.message || 'Failed to fetch WhatsApp chats.' });
+  }
+});
+
+app.get('/api/v1/chats/:chatId/messages', enforceApiIpAllowlist, authenticateByKeyOnly, async (req, res) => {
+  try {
+    const messages = await listChatMessages({
+      chatId: decodeURIComponent(req.params.chatId),
+      senderId: req.query.senderId || null,
+      limit: req.query.limit || 50,
+    });
+    res.json({ ok: true, chatId: decodeURIComponent(req.params.chatId), count: messages.length, messages });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: err?.message || 'Failed to fetch chat messages.' });
   }
 });
 
@@ -586,6 +678,20 @@ app.get('/api/admin/chats', requireAdminAuth, async (req, res) => {
     res.json({ ok: true, chats });
   } catch (err) {
     res.status(502).json({ ok: false, error: err?.message || 'Failed to load chats.' });
+  }
+});
+
+app.get('/api/admin/chats/:chatId/messages', requireAdminAuth, async (req, res) => {
+  try {
+    const chatId = decodeURIComponent(req.params.chatId);
+    const messages = await listChatMessages({
+      chatId,
+      senderId: req.query.senderId || null,
+      limit: req.query.limit || 50,
+    });
+    res.json({ ok: true, chatId, messages });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: err?.message || 'Failed to load messages.' });
   }
 });
 

@@ -11,6 +11,24 @@ export interface WhatsAppGroup {
   senderLabel: string;
 }
 
+export type MediaType = 'image' | 'video' | 'audio' | 'document';
+
+export interface WhatsAppMessage {
+  id: string;
+  chatId: string;
+  fromMe: boolean;
+  sender: string;
+  senderName: string;
+  timestamp: string;
+  type: 'text' | 'image' | 'video' | 'audio' | 'document' | 'sticker' | 'other';
+  text: string;
+  media: {
+    mimetype: string | null;
+    fileName: string | null;
+    fileLength: number | null;
+  } | null;
+}
+
 export interface WhatsAppChat {
   id: string;
   name: string;

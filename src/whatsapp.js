@@ -97,11 +97,65 @@ function getOrCreateRuntime(senderId) {
       retries: 0,
       chats: new Map(),
       groups: new Map(),
+      messages: new Map(),
       groupsFetchedAt: 0,
     };
     runtimes.set(senderId, rt);
   }
   return rt;
+}
+
+const MAX_MESSAGES_PER_CHAT = 200;
+
+function detectMessageType(msg) {
+  const m = msg?.message;
+  if (!m) return 'other';
+  if (typeof m.conversation === 'string' || typeof m.extendedTextMessage?.text === 'string') return 'text';
+  if (m.imageMessage) return 'image';
+  if (m.videoMessage) return 'video';
+  if (m.audioMessage) return 'audio';
+  if (m.documentMessage) return 'document';
+  if (m.stickerMessage) return 'sticker';
+  return 'other';
+}
+
+function extractMediaMeta(msg) {
+  const m = msg?.message;
+  if (!m) return null;
+  const media = m.imageMessage || m.videoMessage || m.audioMessage || m.documentMessage;
+  if (!media) return null;
+  return {
+    mimetype: media.mimetype || null,
+    fileName: media.fileName || null,
+    fileLength: media.fileLength ? Number(media.fileLength) : null,
+  };
+}
+
+function recordRuntimeMessage(rt, msg) {
+  const chatId = String(msg?.key?.remoteJid || '').trim();
+  if (!chatId || chatId === 'status@broadcast' || chatId.endsWith('@broadcast')) return;
+  const id = msg?.key?.id || crypto.randomUUID();
+  const tsMs = toTimestampMs(msg?.messageTimestamp) || Date.now();
+  const entry = {
+    id,
+    chatId,
+    fromMe: Boolean(msg?.key?.fromMe),
+    sender: msg?.key?.participant || (msg?.key?.fromMe ? 'me' : chatId),
+    senderName: msg?.pushName || '',
+    timestamp: new Date(tsMs).toISOString(),
+    tsMs,
+    type: detectMessageType(msg),
+    text: extractMessageText(msg),
+    media: extractMediaMeta(msg),
+  };
+
+  const list = rt.messages.get(chatId) || [];
+  if (list.some((item) => item.id === id)) return;
+  list.push(entry);
+  if (list.length > MAX_MESSAGES_PER_CHAT) {
+    list.splice(0, list.length - MAX_MESSAGES_PER_CHAT);
+  }
+  rt.messages.set(chatId, list);
 }
 
 function extractMessageText(msg) {
@@ -253,6 +307,7 @@ async function createBaileysSocketForSender(senderId, { onQrReady } = {}) {
     for (const msg of messages) {
       const jid = msg?.key?.remoteJid;
       if (!jid) continue;
+      recordRuntimeMessage(rt, msg);
       upsertRuntimeChat(rt, {
         id: jid,
         name: !msg.key.fromMe && !jid.endsWith('@g.us') ? msg.pushName : undefined,
@@ -277,6 +332,7 @@ async function createBaileysSocketForSender(senderId, { onQrReady } = {}) {
     for (const msg of messages || []) {
       const jid = msg?.key?.remoteJid;
       if (!jid) continue;
+      recordRuntimeMessage(rt, msg);
       upsertRuntimeChat(rt, {
         id: jid,
         name: !msg.key.fromMe && !jid.endsWith('@g.us') ? msg.pushName : undefined,
@@ -775,19 +831,36 @@ function enqueueBaileysSend(taskFn) {
   return resultPromise;
 }
 
-async function sendViaMetaApi({ to, text }) {
+async function sendViaMetaApi({ to, text, media = null }) {
   if (!WHATSAPP_PHONE_NUMBER_ID || !WHATSAPP_ACCESS_TOKEN) {
     throw new Error('Missing WHATSAPP_PHONE_NUMBER_ID or WHATSAPP_ACCESS_TOKEN in .env');
   }
 
   const url = `https://graph.facebook.com/${WHATSAPP_API_VERSION}/${WHATSAPP_PHONE_NUMBER_ID}/messages`;
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${WHATSAPP_ACCESS_TOKEN}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
+  let bodyPayload;
+
+  if (media) {
+    if (!media.url) {
+      const err = new Error('Meta Cloud API requires a public mediaUrl for media/document messages.');
+      err.status = 400;
+      throw err;
+    }
+    const mediaObj = { link: media.url };
+    if (text && (media.type === 'image' || media.type === 'video' || media.type === 'document')) {
+      mediaObj.caption = text;
+    }
+    if (media.type === 'document' && media.fileName) {
+      mediaObj.filename = media.fileName;
+    }
+    bodyPayload = {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to,
+      type: media.type,
+      [media.type]: mediaObj,
+    };
+  } else {
+    bodyPayload = {
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
       to,
@@ -796,7 +869,16 @@ async function sendViaMetaApi({ to, text }) {
         preview_url: false,
         body: text,
       },
-    }),
+    };
+  }
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${WHATSAPP_ACCESS_TOKEN}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(bodyPayload),
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -936,14 +1018,117 @@ export async function listChats({ senderId = null, type = 'all', refresh = false
   });
 }
 
-export async function sendWhatsAppMessage({ to, text, senderId = null }) {
+export async function listChatMessages({ chatId, senderId = null, limit = 50 } = {}) {
+  const targetChatId = String(chatId || '').trim();
+  if (!targetChatId) return [];
+
+  const capped = Math.min(Math.max(Number(limit) || 50, 1), MAX_MESSAGES_PER_CHAT);
+
+  if (PROVIDER === 'dev') {
+    const now = Date.now();
+    return [
+      {
+        id: 'dev_msg_1',
+        chatId: targetChatId,
+        fromMe: false,
+        sender: targetChatId,
+        senderName: targetChatId.endsWith('@g.us') ? 'Alex Rivera' : 'Customer',
+        timestamp: new Date(now - 15 * 60_000).toISOString(),
+        type: 'text',
+        text: 'Hi! Can you share the latest order invoice?',
+        media: null,
+      },
+      {
+        id: 'dev_msg_2',
+        chatId: targetChatId,
+        fromMe: true,
+        sender: 'me',
+        senderName: 'You',
+        timestamp: new Date(now - 10 * 60_000).toISOString(),
+        type: 'document',
+        text: 'Here is your invoice #1042.',
+        media: { mimetype: 'application/pdf', fileName: 'invoice-1042.pdf', fileLength: 48210 },
+      },
+      {
+        id: 'dev_msg_3',
+        chatId: targetChatId,
+        fromMe: false,
+        sender: targetChatId,
+        senderName: targetChatId.endsWith('@g.us') ? 'Alex Rivera' : 'Customer',
+        timestamp: new Date(now - 5 * 60_000).toISOString(),
+        type: 'text',
+        text: 'Got it, thank you!',
+        media: null,
+      },
+    ].slice(-capped);
+  }
+
+  if (PROVIDER === 'meta') {
+    return [];
+  }
+
+  const senders = listRawSenders().filter((s) => !senderId || s.id === senderId);
+  const collected = [];
+
+  for (const s of senders) {
+    const rt = runtimes.get(s.id);
+    if (!rt) continue;
+    const msgs = rt.messages.get(targetChatId);
+    if (msgs && msgs.length > 0) {
+      collected.push(...msgs);
+    }
+  }
+
+  collected.sort((a, b) => a.tsMs - b.tsMs);
+  return collected.slice(-capped).map(({ tsMs: _tsMs, ...rest }) => rest);
+}
+
+function buildBaileysMessageContent(text, media) {
+  if (!media) {
+    return { text };
+  }
+  const source = media.base64
+    ? Buffer.from(media.base64, 'base64')
+    : { url: media.url };
+
+  if (media.type === 'image') {
+    return {
+      image: source,
+      ...(text ? { caption: text } : {}),
+      ...(media.mimetype ? { mimetype: media.mimetype } : {}),
+    };
+  }
+  if (media.type === 'video') {
+    return {
+      video: source,
+      ...(text ? { caption: text } : {}),
+      ...(media.mimetype ? { mimetype: media.mimetype } : {}),
+    };
+  }
+  if (media.type === 'audio') {
+    return {
+      audio: source,
+      mimetype: media.mimetype || 'audio/mpeg',
+      ptt: Boolean(media.ptt),
+    };
+  }
+  return {
+    document: source,
+    mimetype: media.mimetype || 'application/octet-stream',
+    fileName: media.fileName || 'document',
+    ...(text ? { caption: text } : {}),
+  };
+}
+
+export async function sendWhatsAppMessage({ to, text = '', media = null, senderId = null }) {
   const rawTarget = String(to || '').trim();
   const isJid = rawTarget.includes('@');
   const isGroup = rawTarget.endsWith('@g.us');
   const jid = isJid ? rawTarget : `${rawTarget}@s.whatsapp.net`;
 
   if (PROVIDER === 'dev') {
-    console.log(`[DEV_MODE] Simulated WhatsApp SMS to ${isJid ? rawTarget : `+${rawTarget}`}`);
+    const kind = media ? `${media.type} (${media.fileName || media.url || 'base64'})` : 'SMS';
+    console.log(`[DEV_MODE] Simulated WhatsApp ${kind} to ${isJid ? rawTarget : `+${rawTarget}`}`);
     return { id: 'dev-mode', senderId: 'dev', senderLabel: 'DEV Simulator' };
   }
 
@@ -953,7 +1138,7 @@ export async function sendWhatsAppMessage({ to, text, senderId = null }) {
       err.status = 400;
       throw err;
     }
-    return sendViaMetaApi({ to: rawTarget.split('@')[0], text });
+    return sendViaMetaApi({ to: rawTarget.split('@')[0], text, media });
   }
 
   return enqueueBaileysSend(async () => {
@@ -975,6 +1160,7 @@ export async function sendWhatsAppMessage({ to, text, senderId = null }) {
     }
 
     let lastError = null;
+    const messageContent = buildBaileysMessageContent(text, media);
 
     for (let i = 0; i < candidates.length; i += 1) {
       const { sender, sock } = candidates[i];
@@ -996,8 +1182,31 @@ export async function sendWhatsAppMessage({ to, text, senderId = null }) {
           await sock.sendPresenceUpdate('paused', jid).catch(() => {});
         }
 
-        const sent = await sock.sendMessage(jid, { text });
+        const sent = await sock.sendMessage(jid, messageContent);
         recordSenderSendSuccess(sender.id);
+
+        const rt = runtimes.get(sender.id);
+        if (rt) {
+          const preview = text || (media ? `[${media.type}] ${media.fileName || ''}`.trim() : '');
+          recordRuntimeMessage(rt, {
+            key: { id: sent?.key?.id || crypto.randomUUID(), remoteJid: jid, fromMe: true },
+            messageTimestamp: Math.floor(Date.now() / 1000),
+            message: media
+              ? {
+                  [`${media.type}Message`]: {
+                    caption: text || undefined,
+                    mimetype: media.mimetype || undefined,
+                    fileName: media.fileName || undefined,
+                  },
+                }
+              : { conversation: text },
+          });
+          upsertRuntimeChat(rt, {
+            id: jid,
+            conversationTimestamp: Math.floor(Date.now() / 1000),
+            lastMessage: preview,
+          });
+        }
 
         return {
           id: sent?.key?.id ?? null,
