@@ -1,0 +1,53 @@
+
+services:
+  openwa-otp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    restart: unless-stopped
+
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      ADMIN_SESSION_TTL_SECONDS: 43200
+
+      ALLOWED_ORIGINS: ""
+      PUBLIC_BASE_URL: https://otp.yourdomain.com
+
+      WHATSAPP_PROVIDER: baileys
+      DEV_MODE: "false"
+
+      BAILEYS_MIN_DELAY_MS: 2500
+      BAILEYS_MAX_DELAY_MS: 7500
+      BAILEYS_MAX_PER_HOUR: 30
+      BAILEYS_DAILY_CAP: 150
+      BAILEYS_SPINTAX: "true"
+
+      RECIPIENT_COOLDOWN_SECONDS: 60
+      OTP_MAX_ATTEMPTS: 5
+
+    expose:
+      - "3000"
+
+    volumes:
+      - openwa_data:/app/data
+      - openwa_auth:/app/auth_info
+
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+volumes:
+  openwa_data:
+  openwa_auth:
