@@ -28,7 +28,7 @@ import type {
   AppPayload,
   AuthStatusResponse,
   GatewaySettings,
-  OtpApp,
+  SmsApp,
   OverviewResponse,
   SenderInfo,
   SenderPoolSnapshot,
@@ -48,7 +48,7 @@ const NAV_ITEMS: Array<{
     id: 'overview',
     label: 'Home',
     shortLabel: 'Home',
-    subtitle: 'Status, counts & recent OTP activity',
+    subtitle: 'Status, counts & recent message activity',
     icon: LayoutGrid,
   },
   {
@@ -69,7 +69,7 @@ const NAV_ITEMS: Array<{
     id: 'test',
     label: 'Test',
     shortLabel: 'Test',
-    subtitle: 'Send and verify OTPs right here',
+    subtitle: 'Send custom WhatsApp messages right here',
     icon: Send,
   },
   {
@@ -131,7 +131,7 @@ export default function App() {
   const [view, setView] = useState<ViewId>('overview');
   const [loading, setLoading] = useState(true);
   const [baseUrl, setBaseUrl] = useState(window.location.origin);
-  const [defaultTemplate, setDefaultTemplate] = useState(TEMPLATE_PRESETS.clean);
+  const [defaultTemplate, setDefaultTemplate] = useState(TEMPLATE_PRESETS.standard);
   const [whatsapp, setWhatsapp] = useState<WhatsAppStatus>({
     provider: 'baileys',
     status: 'disconnected',
@@ -149,17 +149,16 @@ export default function App() {
     sendersTotal: 0,
     sendersActive: 0,
     sent: 0,
-    verified: 0,
     failed: 0,
     authDenied: 0,
   });
-  const [apps, setApps] = useState<OtpApp[]>([]);
+  const [apps, setApps] = useState<SmsApp[]>([]);
   const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [testAppId, setTestAppId] = useState('');
 
   // Modals
   const [editorOpen, setEditorOpen] = useState(false);
-  const [editingApp, setEditingApp] = useState<OtpApp | null>(null);
+  const [editingApp, setEditingApp] = useState<SmsApp | null>(null);
   const [keysModalAppId, setKeysModalAppId] = useState<string | null>(null);
   const [keyModal, setKeyModal] = useState<KeyModalState>({
     open: false,
@@ -194,7 +193,7 @@ export default function App() {
       try {
         const data = await apiRequest<OverviewResponse>('/api/admin/overview');
         setBaseUrl(data.baseUrl || window.location.origin);
-        setDefaultTemplate(data.defaultTemplate || TEMPLATE_PRESETS.clean);
+        setDefaultTemplate(data.defaultTemplate || TEMPLATE_PRESETS.standard);
         setWhatsapp(data.whatsapp);
         setPool(data.pool || EMPTY_POOL);
         setSettings(data.settings || DEFAULT_SETTINGS);
@@ -317,7 +316,7 @@ export default function App() {
       showToast('App updated');
       await loadOverview(true);
     } else {
-      const res = await apiRequest<{ ok: boolean; app: OtpApp; apiKey: string }>(
+      const res = await apiRequest<{ ok: boolean; app: SmsApp; apiKey: string }>(
         '/api/admin/apps',
         { method: 'POST', body: JSON.stringify(payload) }
       );
@@ -336,7 +335,7 @@ export default function App() {
   const handleCreateAppKey = async (appId: string, name: string) => {
     const res = await apiRequest<{
       ok: boolean;
-      app: OtpApp;
+      app: SmsApp;
       apiKey: string;
       key: { name: string };
     }>(`/api/admin/apps/${appId}/keys`, {
@@ -349,7 +348,7 @@ export default function App() {
   };
 
   const handleRevokeAppKey = async (appId: string, keyId: string, keyName: string) => {
-    const res = await apiRequest<{ ok: boolean; app: OtpApp }>(
+    const res = await apiRequest<{ ok: boolean; app: SmsApp }>(
       `/api/admin/apps/${appId}/keys/${keyId}`,
       { method: 'DELETE' }
     );
@@ -441,7 +440,7 @@ export default function App() {
     }
   };
 
-  const handleDeleteApp = (app: OtpApp) => {
+  const handleDeleteApp = (app: SmsApp) => {
     setConfirmState({
       open: true,
       title: `Delete ${app.name}?`,
@@ -487,7 +486,7 @@ export default function App() {
               <Lock className="size-5" />
             </div>
             <div>
-              <h1 className="m-0 text-[18px] font-bold text-zinc-900">OpenWA-OTP</h1>
+              <h1 className="m-0 text-[18px] font-bold text-zinc-900">OpenWA-SMS</h1>
               <p className="m-0 text-[12.5px] text-zinc-500">Enter your password to continue</p>
             </div>
           </div>
@@ -540,8 +539,8 @@ export default function App() {
             <ShieldCheck className="size-4" />
           </div>
           <div className="min-w-0">
-            <div className="text-[14.5px] font-bold leading-tight text-zinc-900">OpenWA-OTP</div>
-            <div className="text-[11px] text-zinc-500">WhatsApp OTP Console</div>
+            <div className="text-[14.5px] font-bold leading-tight text-zinc-900">OpenWA-SMS</div>
+            <div className="text-[11px] text-zinc-500">WhatsApp SMS Console</div>
           </div>
         </div>
 
@@ -583,7 +582,7 @@ export default function App() {
             <div className="min-w-0">
               <div className="truncate text-[12px] font-semibold text-zinc-900">{waLabel}</div>
               <div className="truncate text-[11px] text-zinc-500">
-                {waReady ? 'Ready to send OTPs' : 'Tap to connect'}
+                {waReady ? 'Ready to send messages' : 'Tap to connect'}
               </div>
             </div>
           </button>

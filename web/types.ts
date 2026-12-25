@@ -1,5 +1,3 @@
-export type OtpStyle = 'spaced_grouped' | 'spaced' | 'compact';
-
 export type ViewId = 'overview' | 'auth' | 'apps' | 'test' | 'docs';
 
 export type SenderState =
@@ -13,7 +11,6 @@ export type SenderState =
 
 export interface AppStats {
   sent: number;
-  verified: number;
   failed: number;
 }
 
@@ -25,17 +22,14 @@ export interface AppApiKey {
   lastUsedAt: string | null;
 }
 
-export interface OtpApp {
+export interface SmsApp {
   id: string;
   name: string;
   slug: string;
   apiKeyPrefix: string;
   apiKeys: AppApiKey[];
   messageTemplate: string;
-  otpLength: 4 | 6;
-  otpTtlSeconds: number;
-  otpStyle: OtpStyle;
-  boldOtp: boolean;
+  defaultCountryCode: string;
   stats: AppStats;
   createdAt: string;
   updatedAt: string;
@@ -45,10 +39,7 @@ export interface OtpApp {
 export interface AppPayload {
   name: string;
   slug: string;
-  otpLength: 4 | 6;
-  otpTtlSeconds: number;
-  otpStyle: OtpStyle;
-  boldOtp: boolean;
+  defaultCountryCode: string;
   messageTemplate: string;
 }
 
@@ -112,7 +103,6 @@ export interface SummaryStats {
   sendersTotal: number;
   sendersActive: number;
   sent: number;
-  verified: number;
   failed: number;
   authDenied: number;
 }
@@ -138,7 +128,7 @@ export interface OverviewResponse {
   pool: SenderPoolSnapshot;
   settings: GatewaySettings;
   stats: SummaryStats;
-  apps: OtpApp[];
+  apps: SmsApp[];
   logs: ActivityLog[];
 }
 

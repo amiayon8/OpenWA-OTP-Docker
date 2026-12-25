@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Copy, Lock, ShieldAlert } from 'lucide-react';
 import { cn, copyToClipboard } from '../lib/utils';
-import type { OtpApp } from '../types';
+import type { SmsApp } from '../types';
 
 interface DocsViewProps {
-  apps: OtpApp[];
+  apps: SmsApp[];
   baseUrl: string;
   onCopied: (msg: string) => void;
 }
@@ -62,42 +62,44 @@ export function DocsView({ apps, baseUrl, onCopied }: DocsViewProps) {
     }
   }, [apps, slug]);
 
-  const sendUrl = `${baseUrl}/api/v1/apps/${slug}/send-otp`;
-  const verifyUrl = `${baseUrl}/api/v1/apps/${slug}/verify-otp`;
+  const sendUrl = `${baseUrl}/api/v1/apps/${slug}/send`;
+  const bulkUrl = `${baseUrl}/api/v1/apps/${slug}/send-bulk`;
 
   const sendSnippets: Record<Lang, string> = {
     curl: [
       `curl -X POST "${sendUrl}" \\`,
       `  -H "Content-Type: application/json" \\`,
       `  -H "x-api-key: wa_live_YOUR_SECRET_KEY" \\`,
-      `  -d '{"phone": "919876543210"}'`,
+      `  -d '{"phone": "919876543210", "message": "Your order #1042 has shipped!"}'`,
     ].join('\n'),
     js: [
-      `// JavaScript (fetch) — call from your backend or protected route`,
-      `async function sendOtp(phone) {`,
+      `async function sendSms(phone, message) {`,
       `  const res = await fetch("${sendUrl}", {`,
       `    method: "POST",`,
       `    headers: {`,
       `      "Content-Type": "application/json",`,
       `      "x-api-key": "wa_live_YOUR_SECRET_KEY",`,
       `    },`,
-      `    body: JSON.stringify({ phone }),`,
+      `    body: JSON.stringify({ phone, message }),`,
       `  });`,
       `  const data = await res.json();`,
       `  if (!res.ok) throw new Error(data.error || "Send failed");`,
       `  return data;`,
       `}`,
       ``,
-      `sendOtp("919876543210").then(console.log);`,
+      `sendSms("919876543210", "Your order #1042 has shipped!").then(console.log);`,
     ].join('\n'),
     node: [
       `const res = await fetch("${sendUrl}", {`,
       `  method: "POST",`,
       `  headers: {`,
       `    "Content-Type": "application/json",`,
-      `    "x-api-key": process.env.WA_OTP_API_KEY,`,
+      `    "x-api-key": process.env.WA_SMS_API_KEY,`,
       `  },`,
-      `  body: JSON.stringify({ phone: "919876543210" }),`,
+      `  body: JSON.stringify({`,
+      `    phone: "919876543210",`,
+      `    message: "Your order #1042 has shipped!",`,
+      `  }),`,
       `});`,
       `const data = await res.json();`,
       `console.log(data);`,
@@ -107,61 +109,64 @@ export function DocsView({ apps, baseUrl, onCopied }: DocsViewProps) {
       ``,
       `res = requests.post(`,
       `    "${sendUrl}",`,
-      `    headers={"x-api-key": os.environ["WA_OTP_API_KEY"]},`,
-      `    json={"phone": "919876543210"},`,
+      `    headers={"x-api-key": os.environ["WA_SMS_API_KEY"]},`,
+      `    json={"phone": "919876543210", "message": "Your order #1042 has shipped!"},`,
       `)`,
       `print(res.json())`,
     ].join('\n'),
   };
 
-  const verifySnippets: Record<Lang, string> = {
+  const bulkSnippets: Record<Lang, string> = {
     curl: [
-      `curl -X POST "${verifyUrl}" \\`,
+      `curl -X POST "${bulkUrl}" \\`,
       `  -H "Content-Type: application/json" \\`,
       `  -H "x-api-key: wa_live_YOUR_SECRET_KEY" \\`,
-      `  -d '{"phone": "919876543210", "otp": "482915"}'`,
+      `  -d '{"phones": ["919876543210", "919812345678"], "message": "Flash sale starts now!"}'`,
     ].join('\n'),
     js: [
-      `// JavaScript (fetch)`,
-      `async function verifyOtp(phone, otp) {`,
-      `  const res = await fetch("${verifyUrl}", {`,
+      `async function sendBulkSms(phones, message) {`,
+      `  const res = await fetch("${bulkUrl}", {`,
       `    method: "POST",`,
       `    headers: {`,
       `      "Content-Type": "application/json",`,
       `      "x-api-key": "wa_live_YOUR_SECRET_KEY",`,
       `    },`,
-      `    body: JSON.stringify({ phone, otp }),`,
+      `    body: JSON.stringify({ phones, message }),`,
       `  });`,
       `  const data = await res.json();`,
-      `  if (!res.ok) throw new Error(data.error || "Invalid OTP");`,
-      `  return data; // { ok: true, verified: true }`,
+      `  if (!res.ok) throw new Error(data.error || "Bulk send failed");`,
+      `  return data;`,
       `}`,
       ``,
-      `verifyOtp("919876543210", "482915").then(console.log);`,
+      `sendBulkSms(["919876543210", "919812345678"], "Flash sale starts now!").then(console.log);`,
     ].join('\n'),
     node: [
-      `const res = await fetch("${verifyUrl}", {`,
+      `const res = await fetch("${bulkUrl}", {`,
       `  method: "POST",`,
       `  headers: {`,
       `    "Content-Type": "application/json",`,
-      `    "x-api-key": process.env.WA_OTP_API_KEY,`,
+      `    "x-api-key": process.env.WA_SMS_API_KEY,`,
       `  },`,
       `  body: JSON.stringify({`,
-      `    phone: "919876543210",`,
-      `    otp: userEnteredOtp,`,
+      `    phones: ["919876543210", "919812345678"],`,
+      `    message: "Flash sale starts now!",`,
       `  }),`,
       `});`,
-      `const data = await res.json(); // { ok: true, verified: true }`,
+      `const data = await res.json();`,
+      `console.log(data);`,
     ].join('\n'),
     python: [
       `import os, requests`,
       ``,
       `res = requests.post(`,
-      `    "${verifyUrl}",`,
-      `    headers={"x-api-key": os.environ["WA_OTP_API_KEY"]},`,
-      `    json={"phone": "919876543210", "otp": user_entered_otp},`,
+      `    "${bulkUrl}",`,
+      `    headers={"x-api-key": os.environ["WA_SMS_API_KEY"]},`,
+      `    json={`,
+      `        "phones": ["919876543210", "919812345678"],`,
+      `        "message": "Flash sale starts now!",`,
+      `    },`,
       `)`,
-      `print(res.json())  # {'ok': True, 'verified': True}`,
+      `print(res.json())`,
     ].join('\n'),
   };
 
@@ -169,36 +174,40 @@ export function DocsView({ apps, baseUrl, onCopied }: DocsViewProps) {
     {
       ok: true,
       app: slug,
-      message: 'OTP sent to +919876543210 on WhatsApp.',
-      expiresIn: 300,
+      to: '+919876543210',
+      message: 'Message sent to +919876543210 on WhatsApp.',
       messageId: '3EB0A1B2C3D4...',
     },
     null,
     2
   );
 
-  const verifyResponseExample = JSON.stringify(
+  const bulkResponseExample = JSON.stringify(
     {
       ok: true,
       app: slug,
-      verified: true,
-      message: 'OTP verified successfully.',
+      total: 2,
+      sent: 2,
+      failed: 0,
+      results: [
+        { phone: '+919876543210', ok: true, messageId: '3EB0A1B2C3D4...' },
+        { phone: '+919812345678', ok: true, messageId: '3EB0F9E8D7C6...' },
+      ],
     },
     null,
     2
   );
 
   const statusCodes = [
-    { code: '200', meaning: 'Success — OTP sent or verified' },
-    { code: '400', meaning: 'Invalid phone number, expired OTP, or wrong OTP' },
+    { code: '200', meaning: 'Success — message delivered to WhatsApp' },
+    { code: '400', meaning: 'Invalid phone number, empty message, or exceeds 4096 chars' },
     { code: '401', meaning: 'Missing, invalid, or wrong-app API key' },
-    { code: '429', meaning: 'Rate limit reached or max 5 attempts exceeded' },
+    { code: '429', meaning: 'Rate limit or recipient cooldown active' },
     { code: '502', meaning: 'WhatsApp sender offline or delivery error' },
   ];
 
   return (
     <div className="flex w-full min-w-0 flex-col gap-4">
-      {/* Quick Config Card */}
       <section className="w-full min-w-0 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-xs sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
@@ -279,21 +288,22 @@ export function DocsView({ apps, baseUrl, onCopied }: DocsViewProps) {
         </div>
       </section>
 
-      {/* Endpoint 1: Send OTP */}
       <section className="flex w-full min-w-0 flex-col gap-3 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-xs sm:p-5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-700">
               POST
             </span>
-            <h2 className="m-0 text-[15px] font-semibold text-zinc-900">Send OTP</h2>
+            <h2 className="m-0 text-[15px] font-semibold text-zinc-900">Send Custom SMS</h2>
           </div>
           <p className="mt-1 break-all font-mono text-[12px] text-zinc-600">
-            /api/v1/apps/{slug}/send-otp
+            /api/v1/apps/{slug}/send
           </p>
           <p className="mt-1 text-[13px] text-zinc-500">
-            Generates a random OTP on the backend, hashes it with SHA-256, and delivers your custom
-            WhatsApp message. The OTP is never returned in the API response.
+            Sends a custom message to a single WhatsApp number. Pass{' '}
+            <span className="font-mono text-zinc-700">message</span>, optional template{' '}
+            <span className="font-mono text-zinc-700">variables</span>, or{' '}
+            <span className="font-mono text-zinc-700">raw: true</span> to bypass the app template.
           </p>
         </div>
 
@@ -301,35 +311,33 @@ export function DocsView({ apps, baseUrl, onCopied }: DocsViewProps) {
         <CodeCard title="200 OK Response" code={sendResponseExample} onCopied={onCopied} />
       </section>
 
-      {/* Endpoint 2: Verify OTP */}
       <section className="flex w-full min-w-0 flex-col gap-3 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-xs sm:p-5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-700">
               POST
             </span>
-            <h2 className="m-0 text-[15px] font-semibold text-zinc-900">Verify OTP</h2>
+            <h2 className="m-0 text-[15px] font-semibold text-zinc-900">Send Bulk SMS</h2>
           </div>
           <p className="mt-1 break-all font-mono text-[12px] text-zinc-600">
-            /api/v1/apps/{slug}/verify-otp
+            /api/v1/apps/{slug}/send-bulk
           </p>
           <p className="mt-1 text-[13px] text-zinc-500">
-            Compares the submitted OTP using timing-safe hashing. Max 5 attempts per OTP, deleted
-            immediately once verified or expired.
+            Queues the same message or template across up to 50 recipients per request, rotating
+            automatically across active senders.
           </p>
         </div>
 
-        <CodeCard title="Request" badge="POST" code={verifySnippets[lang]} onCopied={onCopied} />
-        <CodeCard title="200 OK Response" code={verifyResponseExample} onCopied={onCopied} />
+        <CodeCard title="Request" badge="POST" code={bulkSnippets[lang]} onCopied={onCopied} />
+        <CodeCard title="200 OK Response" code={bulkResponseExample} onCopied={onCopied} />
       </section>
 
-      {/* Generic routes & Health */}
       <section className="w-full min-w-0 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-xs sm:p-5">
         <h2 className="m-0 text-[15px] font-semibold text-zinc-900">Other Endpoints</h2>
         <div className="mt-3 divide-y divide-zinc-100">
           <div className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-center sm:justify-between">
             <span className="break-all font-mono text-[12.5px] font-medium text-zinc-900">
-              POST /api/v1/send-otp
+              POST /api/v1/send
             </span>
             <span className="text-[12.5px] text-zinc-500">
               Auto-detects app from <span className="font-mono">x-api-key</span>
@@ -337,10 +345,10 @@ export function DocsView({ apps, baseUrl, onCopied }: DocsViewProps) {
           </div>
           <div className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-center sm:justify-between">
             <span className="break-all font-mono text-[12.5px] font-medium text-zinc-900">
-              POST /api/v1/verify-otp
+              POST /api/v1/send-bulk
             </span>
             <span className="text-[12.5px] text-zinc-500">
-              Auto-detects app from <span className="font-mono">x-api-key</span>
+              Bulk send auto-detecting app from <span className="font-mono">x-api-key</span>
             </span>
           </div>
           <div className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-center sm:justify-between">
@@ -354,7 +362,6 @@ export function DocsView({ apps, baseUrl, onCopied }: DocsViewProps) {
         </div>
       </section>
 
-      {/* Status Codes */}
       <section className="w-full min-w-0 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-xs sm:p-5">
         <div className="flex items-center gap-2">
           <Lock className="size-4 text-emerald-600" aria-hidden="true" />
@@ -372,14 +379,13 @@ export function DocsView({ apps, baseUrl, onCopied }: DocsViewProps) {
         </div>
       </section>
 
-      {/* Security Callout */}
       <section className="flex w-full min-w-0 items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4">
         <ShieldAlert className="mt-0.5 size-5 shrink-0 text-amber-700" aria-hidden="true" />
         <div className="min-w-0 text-[13px] leading-relaxed text-amber-950">
           <p className="m-0 font-semibold">Keep your API key secret</p>
           <p className="mt-0.5 text-amber-900/90 text-pretty">
             Always call this API from your own backend server using environment variables (
-            <span className="font-mono">WA_OTP_API_KEY</span>). Never put{' '}
+            <span className="font-mono">WA_SMS_API_KEY</span>). Never put{' '}
             <span className="font-mono">wa_live_...</span> inside frontend JS, React apps, or
             public Android APKs.
           </p>

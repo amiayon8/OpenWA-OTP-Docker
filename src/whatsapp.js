@@ -158,7 +158,7 @@ async function createBaileysSocketForSender(senderId, { onQrReady } = {}) {
     auth: authState,
     logger: pino({ level: 'silent' }),
     printQRInTerminal: false,
-    browser: ['OpenWA-OTP', 'Chrome', '1.0.0'],
+    browser: ['OpenWA-SMS', 'Chrome', '1.0.0'],
   });
   rt.sock = nextSock;
 
@@ -628,7 +628,7 @@ function enqueueBaileysSend(taskFn) {
   return resultPromise;
 }
 
-async function sendViaMetaApi({ to, otp }) {
+async function sendViaMetaApi({ to, text }) {
   if (!WHATSAPP_PHONE_NUMBER_ID || !WHATSAPP_ACCESS_TOKEN) {
     throw new Error('Missing WHATSAPP_PHONE_NUMBER_ID or WHATSAPP_ACCESS_TOKEN in .env');
   }
@@ -642,15 +642,12 @@ async function sendViaMetaApi({ to, otp }) {
     },
     body: JSON.stringify({
       messaging_product: 'whatsapp',
+      recipient_type: 'individual',
       to,
-      type: 'template',
-      template: {
-        name: WHATSAPP_TEMPLATE_NAME,
-        language: { code: WHATSAPP_TEMPLATE_LANG },
-        components: [
-          { type: 'body', parameters: [{ type: 'text', text: otp }] },
-          { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: otp }] },
-        ],
+      type: 'text',
+      text: {
+        preview_url: false,
+        body: text,
       },
     }),
   });
@@ -661,15 +658,14 @@ async function sendViaMetaApi({ to, otp }) {
   return { id: data?.messages?.[0]?.id ?? null, senderId: 'meta', senderLabel: 'Meta Cloud API' };
 }
 
-export async function sendWhatsAppMessage({ to, text, otp }) {
+export async function sendWhatsAppMessage({ to, text }) {
   if (PROVIDER === 'dev') {
-    console.log(`[DEV_MODE] Simulated WhatsApp send to +${to} (OTP hidden)`);
+    console.log(`[DEV_MODE] Simulated WhatsApp SMS to +${to}`);
     return { id: 'dev-mode', senderId: 'dev', senderLabel: 'DEV Simulator' };
   }
 
-  // Official Meta Cloud API stays direct & fast (no artificial delay queue)
   if (PROVIDER === 'meta') {
-    return sendViaMetaApi({ to, otp });
+    return sendViaMetaApi({ to, text });
   }
 
   // Baileys: Sequential FIFO queue + jitter + LRU rotation + onWhatsApp check + typing sim + failover

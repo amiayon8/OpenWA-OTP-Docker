@@ -1,12 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Plus, Send, ShieldCheck } from 'lucide-react';
+import { Plus, Send } from 'lucide-react';
 import { WhatsAppPreview } from '../components/WhatsAppPreview';
 import { ApiError, apiRequest } from '../lib/api';
 import { cn } from '../lib/utils';
-import type { OtpApp } from '../types';
+import type { SmsApp } from '../types';
 
 interface TestConsoleViewProps {
-  apps: OtpApp[];
+  apps: SmsApp[];
   selectedAppId: string;
   onSelectApp: (id: string) => void;
   onCreateApp: () => void;
@@ -21,11 +21,10 @@ export function TestConsoleView({
   onActivityChanged,
 }: TestConsoleViewProps) {
   const [phone, setPhone] = useState('');
-  const [otp, setOtp] = useState('');
+  const [message, setMessage] = useState('Hello! Your order #1042 has been dispatched.');
+  const [rawMode, setRawMode] = useState(false);
   const [sending, setSending] = useState(false);
-  const [verifying, setVerifying] = useState(false);
   const [sendMsg, setSendMsg] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
-  const [verifyMsg, setVerifyMsg] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
   const [lastStatus, setLastStatus] = useState('—');
   const [lastResponse, setLastResponse] = useState<string>('{ "ready": true }');
 
@@ -46,7 +45,7 @@ export function TestConsoleView({
         </div>
         <h2 className="mt-4 text-[17px] font-semibold text-zinc-900">No app selected</h2>
         <p className="mt-1.5 max-w-sm text-[13.5px] text-zinc-500 text-pretty">
-          Create a custom app first so you can test sending and verifying OTPs on WhatsApp.
+          Create a custom app first so you can test sending custom WhatsApp messages.
         </p>
         <button
           type="button"
@@ -66,21 +65,25 @@ export function TestConsoleView({
     setSendMsg(null);
     try {
       const data = await apiRequest<Record<string, unknown>>(
-        `/api/admin/apps/${activeApp.id}/test-send-otp`,
+        `/api/admin/apps/${activeApp.id}/test-send`,
         {
           method: 'POST',
-          body: JSON.stringify({ phone: phone.trim() }),
+          body: JSON.stringify({
+            phone: phone.trim(),
+            message: message.trim(),
+            raw: rawMode,
+          }),
         }
       );
       setSendMsg({
-        text: typeof data.message === 'string' ? data.message : 'OTP sent on WhatsApp.',
+        text: typeof data.message === 'string' ? data.message : 'Message sent on WhatsApp.',
         tone: 'ok',
       });
       setLastStatus('200 OK');
       setLastResponse(JSON.stringify(data, null, 2));
       onActivityChanged();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to send OTP.';
+      const msg = err instanceof Error ? err.message : 'Failed to send message.';
       const status = err instanceof ApiError ? err.status : 500;
       const body = err instanceof ApiError ? err.data : { ok: false, error: msg };
       setSendMsg({ text: msg, tone: 'err' });
@@ -90,40 +93,6 @@ export function TestConsoleView({
       setSending(false);
     }
   };
-
-  const handleVerify = async (e: FormEvent) => {
-    e.preventDefault();
-    setVerifying(true);
-    setVerifyMsg(null);
-    try {
-      const data = await apiRequest<Record<string, unknown>>(
-        `/api/admin/apps/${activeApp.id}/test-verify-otp`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ phone: phone.trim(), otp: otp.trim() }),
-        }
-      );
-      setVerifyMsg({
-        text: typeof data.message === 'string' ? data.message : 'OTP verified.',
-        tone: 'ok',
-      });
-      setLastStatus('200 OK');
-      setLastResponse(JSON.stringify(data, null, 2));
-      setOtp('');
-      onActivityChanged();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Invalid OTP.';
-      const status = err instanceof ApiError ? err.status : 400;
-      const body = err instanceof ApiError ? err.data : { ok: false, error: msg };
-      setVerifyMsg({ text: msg, tone: 'err' });
-      setLastStatus(`${status} ERR`);
-      setLastResponse(JSON.stringify(body, null, 2));
-    } finally {
-      setVerifying(false);
-    }
-  };
-
-  const mins = Math.max(1, Math.round((activeApp.otpTtlSeconds || 300) / 60));
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 items-start w-full min-w-0">
@@ -161,10 +130,33 @@ export function TestConsoleView({
               placeholder="919876543210"
               className="w-full rounded-lg border border-zinc-300 bg-white px-3.5 py-2.5 text-[14px] text-zinc-900 tabular-nums focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
             />
-            <span className="text-[12px] text-zinc-500">
-              OTP is generated and verified strictly on the backend — never displayed here.
-            </span>
           </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="test-message" className="text-[12.5px] font-semibold text-zinc-700">
+              Custom Message
+            </label>
+            <textarea
+              id="test-message"
+              rows={4}
+              maxLength={4096}
+              required
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              placeholder="Type the message you want to send..."
+              className="w-full resize-y rounded-lg border border-zinc-300 bg-white px-3.5 py-2.5 text-[13.5px] leading-relaxed text-zinc-900 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+            />
+          </div>
+
+          <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-zinc-700">
+            <input
+              type="checkbox"
+              checked={rawMode}
+              onChange={(e) => setRawMode(e.target.checked)}
+              className="size-4 rounded accent-emerald-600"
+            />
+            <span>Send raw message (bypass app template wrapper)</span>
+          </label>
 
           <button
             type="submit"
@@ -172,7 +164,7 @@ export function TestConsoleView({
             className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-[13.5px] font-semibold text-white transition-colors hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-55"
           >
             <Send className="size-4" aria-hidden="true" />
-            {sending ? 'Sending OTP…' : 'Send Test OTP'}
+            {sending ? 'Sending…' : 'Send Test Message'}
           </button>
 
           {sendMsg && (
@@ -189,50 +181,6 @@ export function TestConsoleView({
             </p>
           )}
         </form>
-
-        <div className="my-5 h-px bg-zinc-100" />
-
-        <form onSubmit={handleVerify} className="flex flex-col gap-3.5">
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="test-otp" className="text-[12.5px] font-semibold text-zinc-700">
-              Verify Received OTP
-            </label>
-            <input
-              id="test-otp"
-              type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              required
-              value={otp}
-              onChange={(e) => setOtp(e.target.value)}
-              placeholder="Enter OTP from WhatsApp"
-              className="w-full rounded-lg border border-zinc-300 bg-white px-3.5 py-2.5 text-[14px] text-zinc-900 tabular-nums focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={verifying}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 py-2.5 text-[13.5px] font-semibold text-zinc-900 transition-colors hover:bg-zinc-50 active:scale-[0.98] disabled:opacity-55"
-          >
-            <ShieldCheck className="size-4 text-emerald-600" aria-hidden="true" />
-            {verifying ? 'Verifying…' : 'Verify OTP'}
-          </button>
-
-          {verifyMsg && (
-            <p
-              role="status"
-              className={cn(
-                'rounded-lg border px-3 py-2 text-[13px] font-medium',
-                verifyMsg.tone === 'ok'
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                  : 'border-red-200 bg-red-50 text-red-700'
-              )}
-            >
-              {verifyMsg.text}
-            </p>
-          )}
-        </form>
       </div>
 
       <div className="flex w-full min-w-0 flex-col gap-4 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-xs sm:p-6">
@@ -240,21 +188,18 @@ export function TestConsoleView({
           <div className="min-w-0">
             <h3 className="m-0 text-[15px] font-semibold text-zinc-900">Message Preview</h3>
             <p className="mt-0.5 text-[12.5px] text-zinc-500">
-              Live WhatsApp bubble with sample digits.
+              Live WhatsApp bubble preview.
             </p>
           </div>
           <span className="shrink-0 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-0.5 text-[11.5px] font-medium text-zinc-700 tabular-nums">
-            {activeApp.otpLength}-digit · {mins}m
+            {rawMode ? 'Raw' : 'Templated'}
           </span>
         </div>
 
         <WhatsAppPreview
-          template={activeApp.messageTemplate}
+          template={rawMode ? '{{message}}' : activeApp.messageTemplate}
           appName={activeApp.name}
-          otpLength={activeApp.otpLength}
-          otpStyle={activeApp.otpStyle}
-          boldOtp={activeApp.boldOtp}
-          ttlSeconds={activeApp.otpTtlSeconds}
+          sampleMessage={message}
         />
 
         <div className="w-full min-w-0 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">

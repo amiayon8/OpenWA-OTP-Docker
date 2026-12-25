@@ -23,7 +23,7 @@ export function ApiKeyModal({
   onClose,
   onCopied,
 }: ApiKeyModalProps) {
-  const { sendCurl, verifyCurl } = buildCurlSnippets(baseUrl, slug, apiKey || '<YOUR_API_KEY>');
+  const { sendCurl, bulkCurl } = buildCurlSnippets(baseUrl, slug, apiKey || '<YOUR_API_KEY>');
 
   const handleCopy = async (value: string, label: string) => {
     const ok = await copyToClipboard(value);
@@ -67,7 +67,7 @@ export function ApiKeyModal({
 
         <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">
           <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900 px-3.5 py-2 text-[12px] font-medium text-zinc-300">
-            <span>Send OTP (cURL)</span>
+            <span>Send SMS (cURL)</span>
             <button
               type="button"
               onClick={() => handleCopy(sendCurl, 'Send cURL copied')}
@@ -83,17 +83,17 @@ export function ApiKeyModal({
 
         <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">
           <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900 px-3.5 py-2 text-[12px] font-medium text-zinc-300">
-            <span>Verify OTP (cURL)</span>
+            <span>Send Bulk SMS (cURL)</span>
             <button
               type="button"
-              onClick={() => handleCopy(verifyCurl, 'Verify cURL copied')}
+              onClick={() => handleCopy(bulkCurl, 'Bulk cURL copied')}
               className="rounded-md px-2 py-0.5 text-[11.5px] font-medium text-zinc-200 transition-colors hover:bg-zinc-800 active:scale-95"
             >
               Copy
             </button>
           </div>
           <pre className="m-0 overflow-x-auto p-3.5 font-mono text-[12px] leading-relaxed text-zinc-100">
-            {verifyCurl}
+            {bulkCurl}
           </pre>
         </div>
 

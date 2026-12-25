@@ -14,14 +14,9 @@ const AUTH_ROOT_DIR = path.join(ROOT_DIR, 'auth_info');
 const MAX_LOGS = 100;
 
 export const DEFAULT_TEMPLATE = [
-  '*{{appName}}* — Verification Code',
+  '*{{appName}}*',
   '',
-  'Your one-time password (OTP) is:',
-  '',
-  '{{otp}}',
-  '',
-  'Valid for *{{expiry}} minutes*.',
-  'Do not share this code with anyone.',
+  '{{message}}',
 ].join('\n');
 
 export function getDefaultSettings() {
@@ -29,7 +24,7 @@ export function getDefaultSettings() {
     ipAllowlistEnabled: false,
     ipAllowlist: [],
     spintaxEnabled: process.env.BAILEYS_SPINTAX !== 'false',
-    recipientCooldownSeconds: Math.max(10, Number(process.env.RECIPIENT_COOLDOWN_SECONDS || 60)),
+    recipientCooldownSeconds: Math.max(0, Number(process.env.RECIPIENT_COOLDOWN_SECONDS || 0)),
     minDelayMs: Math.max(500, Number(process.env.BAILEYS_MIN_DELAY_MS || 2500)),
     maxDelayMs: Math.max(1000, Number(process.env.BAILEYS_MAX_DELAY_MS || 7500)),
     maxPerHour: Math.max(1, Number(process.env.BAILEYS_MAX_PER_HOUR || 30)),
@@ -481,12 +476,12 @@ export function sanitizeApp(app) {
     slug: app.slug,
     apiKeyPrefix: keys[0]?.keyPrefix || app.apiKeyPrefix || 'No keys',
     apiKeys: keys.map(sanitizeApiKeyMeta),
-    messageTemplate: app.messageTemplate,
-    otpLength: app.otpLength,
-    otpTtlSeconds: app.otpTtlSeconds,
-    otpStyle: app.otpStyle,
-    boldOtp: app.boldOtp,
-    stats: app.stats || { sent: 0, verified: 0, failed: 0 },
+    messageTemplate: app.messageTemplate || DEFAULT_TEMPLATE,
+    defaultCountryCode: app.defaultCountryCode ?? '91',
+    stats: {
+      sent: app.stats?.sent || 0,
+      failed: app.stats?.failed || 0,
+    },
     createdAt: app.createdAt,
     updatedAt: app.updatedAt,
     lastUsedAt: app.lastUsedAt || null,
@@ -537,24 +532,15 @@ export function findAppByApiKey(apiKey) {
 }
 
 function normalizeAppConfig(input = {}, fallback = {}) {
-  const otpLength = Number(input.otpLength ?? fallback.otpLength ?? 6) === 4 ? 4 : 6;
-  const rawTtl = Number(input.otpTtlSeconds ?? fallback.otpTtlSeconds ?? 300);
-  const otpTtlSeconds = Number.isFinite(rawTtl)
-    ? Math.min(Math.max(Math.round(rawTtl), 60), 1800)
-    : 300;
-  const allowedStyles = ['spaced_grouped', 'spaced', 'compact'];
-  const otpStyle = allowedStyles.includes(input.otpStyle)
-    ? input.otpStyle
-    : fallback.otpStyle || 'spaced_grouped';
-  const boldOtp = typeof input.boldOtp === 'boolean'
-    ? input.boldOtp
-    : fallback.boldOtp ?? true;
   const rawTemplate = typeof input.messageTemplate === 'string'
     ? input.messageTemplate.trim()
     : fallback.messageTemplate || DEFAULT_TEMPLATE;
-  const messageTemplate = (rawTemplate || DEFAULT_TEMPLATE).slice(0, 800);
+  const messageTemplate = (rawTemplate || DEFAULT_TEMPLATE).slice(0, 2000);
+  const rawCc = input.defaultCountryCode !== undefined
+    ? String(input.defaultCountryCode).replace(/\D/g, '').slice(0, 4)
+    : (fallback.defaultCountryCode ?? '91');
 
-  return { otpLength, otpTtlSeconds, otpStyle, boldOtp, messageTemplate };
+  return { messageTemplate, defaultCountryCode: rawCc };
 }
 
 export function createApp(input) {
@@ -598,7 +584,7 @@ export function createApp(input) {
     apiKeyPrefix: keyEntry.keyPrefix,
     apiKeys: [keyEntry],
     ...config,
-    stats: { sent: 0, verified: 0, failed: 0 },
+    stats: { sent: 0, failed: 0 },
     createdAt: now,
     updatedAt: now,
     lastUsedAt: null,
@@ -744,7 +730,7 @@ export function deleteApp(id) {
 export function recordAppStat(id, field) {
   const app = getAppById(id);
   if (!app) return;
-  if (!app.stats) app.stats = { sent: 0, verified: 0, failed: 0 };
+  if (!app.stats) app.stats = { sent: 0, failed: 0 };
   if (field in app.stats) {
     app.stats[field] += 1;
   }
@@ -781,11 +767,10 @@ export function getSummaryStats() {
   const totals = db.apps.reduce(
     (acc, a) => {
       acc.sent += a.stats?.sent || 0;
-      acc.verified += a.stats?.verified || 0;
       acc.failed += a.stats?.failed || 0;
       return acc;
     },
-    { sent: 0, verified: 0, failed: 0 }
+    { sent: 0, failed: 0 }
   );
   const authDenied = db.logs.filter((l) => l.event === 'invalid_key').length;
   const senders = listSenders();

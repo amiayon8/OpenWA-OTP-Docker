@@ -1,16 +1,16 @@
 import { KeyRound, Pencil, Plus, Send, Trash2 } from 'lucide-react';
 import { copyToClipboard } from '../lib/utils';
-import type { OtpApp } from '../types';
+import type { SmsApp } from '../types';
 
 interface AppsViewProps {
-  apps: OtpApp[];
+  apps: SmsApp[];
   baseUrl: string;
   loading: boolean;
   onCreate: () => void;
-  onEdit: (app: OtpApp) => void;
-  onTest: (app: OtpApp) => void;
-  onManageKeys: (app: OtpApp) => void;
-  onDelete: (app: OtpApp) => void;
+  onEdit: (app: SmsApp) => void;
+  onTest: (app: SmsApp) => void;
+  onManageKeys: (app: SmsApp) => void;
+  onDelete: (app: SmsApp) => void;
   onCopied: (msg: string) => void;
 }
 
@@ -42,7 +42,7 @@ export function AppsView({
         </div>
         <h2 className="mt-3.5 text-[16px] font-semibold text-zinc-900">No apps yet</h2>
         <p className="mt-1 max-w-sm text-[13px] text-zinc-500">
-          Create your first app to get a WhatsApp OTP endpoint and generate multiple API keys.
+          Create your first app to get a WhatsApp SMS endpoint and generate multiple API keys.
         </p>
         <button
           type="button"
@@ -71,8 +71,7 @@ export function AppsView({
 
       <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 w-full min-w-0">
         {apps.map((app) => {
-          const endpoint = `/api/v1/apps/${app.slug}/send-otp`;
-          const mins = Math.max(1, Math.round((app.otpTtlSeconds || 300) / 60));
+          const endpoint = `/api/v1/apps/${app.slug}/send`;
           const keyCount = app.apiKeys?.length || 1;
 
           return (
@@ -103,14 +102,14 @@ export function AppsView({
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-zinc-500 tabular-nums">
                 <span>
-                  {app.otpLength}-digit · {mins}m
+                  Country <strong className="font-semibold text-zinc-900">+{app.defaultCountryCode || 'E.164'}</strong>
                 </span>
                 <span>
                   Sent <strong className="font-semibold text-zinc-900">{app.stats?.sent || 0}</strong>
                 </span>
                 <span>
-                  Verified{' '}
-                  <strong className="font-semibold text-zinc-900">{app.stats?.verified || 0}</strong>
+                  Failed{' '}
+                  <strong className="font-semibold text-zinc-900">{app.stats?.failed || 0}</strong>
                 </span>
               </div>
 

@@ -44,13 +44,12 @@ import {
 } from './store.js';
 import {
   normalizePhone,
-  generateOtp,
-  renderOtpMessage,
-  saveOtp,
-  verifyOtp,
+  isValidPhone,
+  buildSmsText,
   checkRecipientCooldown,
   startRecipientCooldown,
-} from './otp.js';
+  getBulkLimit,
+} from './sms.js';
 import {
   initWhatsApp,
   getWhatsAppStatus,
@@ -131,18 +130,18 @@ const loginLimiter = rateLimit({
 
 const sendLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 40,
+  max: 120,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { ok: false, error: 'Too many OTP requests. Please try again later.' },
+  message: { ok: false, error: 'Too many message requests. Please try again later.' },
 });
 
-const verifyLimiter = rateLimit({
+const bulkLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 60,
+  max: 20,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { ok: false, error: 'Too many verification attempts. Please try again later.' },
+  message: { ok: false, error: 'Too many bulk requests. Please try again later.' },
 });
 
 const authLimiter = rateLimit({
@@ -153,9 +152,9 @@ const authLimiter = rateLimit({
   message: { ok: false, error: 'Too many pairing requests. Wait a moment and try again.' },
 });
 
-async function handleSendOtpForApp(targetApp, rawPhone, res, { isAdminTest = false } = {}) {
-  const phone = normalizePhone(rawPhone);
-  if (phone.length < 10 || phone.length > 15) {
+async function handleSendSmsForApp(targetApp, payload, res, { isAdminTest = false } = {}) {
+  const phone = normalizePhone(payload?.phone, targetApp.defaultCountryCode);
+  if (!isValidPhone(phone)) {
     return res.status(400).json({
       ok: false,
       error: 'Provide a valid mobile number (e.g. 9876543210 or 919876543210).',
@@ -167,43 +166,42 @@ async function handleSendOtpForApp(targetApp, rawPhone, res, { isAdminTest = fal
   if (cooldown.limited) {
     return res.status(429).json({
       ok: false,
-      error: `Please wait ${cooldown.retryAfter}s before requesting another OTP for this number.`,
+      error: `Please wait ${cooldown.retryAfter}s before sending another message to this number.`,
       retryAfter: cooldown.retryAfter,
     });
   }
 
-  const otp = generateOtp(targetApp.otpLength);
-  const text = renderOtpMessage({
-    template: targetApp.messageTemplate,
-    appName: targetApp.name,
-    otp,
-    ttlSeconds: targetApp.otpTtlSeconds,
-    otpStyle: targetApp.otpStyle,
-    boldOtp: targetApp.boldOtp,
+  const built = buildSmsText({
+    targetApp,
+    message: payload?.message,
+    variables: payload?.variables,
+    raw: payload?.raw === true,
     spintaxEnabled: settings.spintaxEnabled,
   });
 
+  if (!built.ok) {
+    return res.status(400).json({ ok: false, error: built.error });
+  }
+
   try {
-    const result = await sendWhatsAppMessage({ to: phone, text, otp });
-    saveOtp(targetApp.id, phone, otp, targetApp.otpTtlSeconds);
+    const result = await sendWhatsAppMessage({ to: phone, text: built.text });
     startRecipientCooldown(phone, settings.recipientCooldownSeconds);
     recordAppStat(targetApp.id, 'sent');
     addLog({
       appId: targetApp.id,
       appName: targetApp.name,
       senderLabel: result.senderLabel || '',
-      event: 'otp_sent',
+      event: 'sms_sent',
       status: 'ok',
       phone,
-      detail: `Expires in ${Math.round(targetApp.otpTtlSeconds / 60)}m`,
+      detail: `${built.text.length} chars`,
     });
 
-    // Security: NEVER expose the OTP or sender phone number in responses
     return res.json({
       ok: true,
       app: targetApp.slug,
-      message: `OTP sent to +${phone} on WhatsApp.`,
-      expiresIn: targetApp.otpTtlSeconds,
+      to: `+${phone}`,
+      message: `Message sent to +${phone} on WhatsApp.`,
       messageId: result.id,
       ...(isAdminTest && result.senderLabel ? { sender: result.senderLabel } : {}),
     });
@@ -220,61 +218,118 @@ async function handleSendOtpForApp(targetApp, rawPhone, res, { isAdminTest = fal
     });
     return res.status(status).json({
       ok: false,
-      error: err?.message || 'Failed to send WhatsApp OTP.',
+      error: err?.message || 'Failed to send WhatsApp message.',
     });
   }
 }
 
-function handleVerifyOtpForApp(targetApp, rawPhone, rawOtp, res) {
-  const phone = normalizePhone(rawPhone);
-  const otp = String(rawOtp ?? '').replace(/\s+/g, '');
-
-  if (!phone || !otp) {
-    return res.status(400).json({ ok: false, error: 'Phone number and OTP are required.' });
-  }
-
-  const check = verifyOtp(targetApp.id, phone, otp);
-  if (!check.ok) {
-    recordAppStat(targetApp.id, 'failed');
-    addLog({
-      appId: targetApp.id,
-      appName: targetApp.name,
-      event: 'verify_failed',
-      status: 'warn',
-      phone,
-      detail: check.error,
-    });
-    return res.status(check.status).json({
+async function handleSendBulkSmsForApp(targetApp, payload, res) {
+  const rawPhones = Array.isArray(payload?.phones) ? payload.phones : [];
+  if (rawPhones.length === 0) {
+    return res.status(400).json({
       ok: false,
-      verified: false,
-      error: check.error,
-      ...(check.attemptsLeft !== undefined ? { attemptsLeft: check.attemptsLeft } : {}),
+      error: 'Provide a non-empty "phones" array.',
     });
   }
 
-  recordAppStat(targetApp.id, 'verified');
+  const limit = getBulkLimit();
+  if (rawPhones.length > limit) {
+    return res.status(400).json({
+      ok: false,
+      error: `Bulk requests are limited to ${limit} recipients at a time.`,
+    });
+  }
+
+  const settings = getSettings();
+  const uniquePhones = [];
+  const seen = new Set();
+  for (const item of rawPhones) {
+    const phone = normalizePhone(item, targetApp.defaultCountryCode);
+    if (isValidPhone(phone) && !seen.has(phone)) {
+      seen.add(phone);
+      uniquePhones.push(phone);
+    }
+  }
+
+  if (uniquePhones.length === 0) {
+    return res.status(400).json({
+      ok: false,
+      error: 'No valid phone numbers found in "phones".',
+    });
+  }
+
+  const built = buildSmsText({
+    targetApp,
+    message: payload?.message,
+    variables: payload?.variables,
+    raw: payload?.raw === true,
+    spintaxEnabled: settings.spintaxEnabled,
+  });
+
+  if (!built.ok) {
+    return res.status(400).json({ ok: false, error: built.error });
+  }
+
+  const results = [];
+  let sentCount = 0;
+  let failedCount = 0;
+
+  for (const phone of uniquePhones) {
+    const cooldown = checkRecipientCooldown(phone, settings.recipientCooldownSeconds);
+    if (cooldown.limited) {
+      failedCount += 1;
+      results.push({
+        phone: `+${phone}`,
+        ok: false,
+        error: `Cooldown active (${cooldown.retryAfter}s remaining)`,
+      });
+      continue;
+    }
+
+    try {
+      const result = await sendWhatsAppMessage({ to: phone, text: built.text });
+      startRecipientCooldown(phone, settings.recipientCooldownSeconds);
+      recordAppStat(targetApp.id, 'sent');
+      sentCount += 1;
+      results.push({
+        phone: `+${phone}`,
+        ok: true,
+        messageId: result.id,
+      });
+    } catch (err) {
+      recordAppStat(targetApp.id, 'failed');
+      failedCount += 1;
+      results.push({
+        phone: `+${phone}`,
+        ok: false,
+        error: err?.message || 'Send error',
+      });
+    }
+  }
+
   addLog({
     appId: targetApp.id,
     appName: targetApp.name,
-    event: 'otp_verified',
-    status: 'ok',
-    phone,
-    detail: 'Verified successfully',
+    event: 'bulk_sent',
+    status: failedCount === 0 ? 'ok' : sentCount > 0 ? 'warn' : 'err',
+    detail: `Sent ${sentCount}/${uniquePhones.length}`,
   });
-  return res.json({
-    ok: true,
+
+  return res.status(sentCount > 0 ? 200 : 502).json({
+    ok: sentCount > 0,
     app: targetApp.slug,
-    verified: true,
-    message: 'OTP verified successfully.',
+    total: uniquePhones.length,
+    sent: sentCount,
+    failed: failedCount,
+    results,
   });
 }
 
-// ---------- Health Endpoints ----------
 function healthHandler(_req, res) {
   const wa = getWhatsAppStatus();
   res.json({
     ok: true,
-    service: 'openwa-otp',
+    service: 'openwa-sms',
     provider: wa.provider,
     whatsappReady: wa.ready,
     activeSenders: wa.activeCount,
@@ -395,20 +450,28 @@ function authenticateByKeyOnly(req, res, next) {
   return next();
 }
 
-app.post('/api/v1/apps/:slug/send-otp', enforceApiIpAllowlist, sendLimiter, authenticateAppSlug, (req, res) => {
-  handleSendOtpForApp(req.targetApp, req.body?.phone, res);
+app.post('/api/v1/apps/:slug/send', enforceApiIpAllowlist, sendLimiter, authenticateAppSlug, (req, res) => {
+  handleSendSmsForApp(req.targetApp, req.body, res);
 });
 
-app.post('/api/v1/apps/:slug/verify-otp', enforceApiIpAllowlist, verifyLimiter, authenticateAppSlug, (req, res) => {
-  handleVerifyOtpForApp(req.targetApp, req.body?.phone, req.body?.otp, res);
+app.post('/api/v1/apps/:slug/send-sms', enforceApiIpAllowlist, sendLimiter, authenticateAppSlug, (req, res) => {
+  handleSendSmsForApp(req.targetApp, req.body, res);
 });
 
-app.post('/api/v1/send-otp', enforceApiIpAllowlist, sendLimiter, authenticateByKeyOnly, (req, res) => {
-  handleSendOtpForApp(req.targetApp, req.body?.phone, res);
+app.post('/api/v1/apps/:slug/send-bulk', enforceApiIpAllowlist, bulkLimiter, authenticateAppSlug, (req, res) => {
+  handleSendBulkSmsForApp(req.targetApp, req.body, res);
 });
 
-app.post('/api/v1/verify-otp', enforceApiIpAllowlist, verifyLimiter, authenticateByKeyOnly, (req, res) => {
-  handleVerifyOtpForApp(req.targetApp, req.body?.phone, req.body?.otp, res);
+app.post('/api/v1/send', enforceApiIpAllowlist, sendLimiter, authenticateByKeyOnly, (req, res) => {
+  handleSendSmsForApp(req.targetApp, req.body, res);
+});
+
+app.post('/api/v1/send-sms', enforceApiIpAllowlist, sendLimiter, authenticateByKeyOnly, (req, res) => {
+  handleSendSmsForApp(req.targetApp, req.body, res);
+});
+
+app.post('/api/v1/send-bulk', enforceApiIpAllowlist, bulkLimiter, authenticateByKeyOnly, (req, res) => {
+  handleSendBulkSmsForApp(req.targetApp, req.body, res);
 });
 
 // ---------- Protected Admin Dashboard API ----------
@@ -599,21 +662,12 @@ app.delete('/api/admin/apps/:id', requireAdminAuth, (req, res) => {
   }
 });
 
-// Dashboard Test Console endpoints
-app.post('/api/admin/apps/:id/test-send-otp', requireAdminAuth, sendLimiter, (req, res) => {
+app.post('/api/admin/apps/:id/test-send', requireAdminAuth, sendLimiter, (req, res) => {
   const targetApp = getAppById(req.params.id);
   if (!targetApp) {
     return res.status(404).json({ ok: false, error: 'App not found.' });
   }
-  handleSendOtpForApp(targetApp, req.body?.phone, res, { isAdminTest: true });
-});
-
-app.post('/api/admin/apps/:id/test-verify-otp', requireAdminAuth, verifyLimiter, (req, res) => {
-  const targetApp = getAppById(req.params.id);
-  if (!targetApp) {
-    return res.status(404).json({ ok: false, error: 'App not found.' });
-  }
-  handleVerifyOtpForApp(targetApp, req.body?.phone, req.body?.otp, res);
+  handleSendSmsForApp(targetApp, req.body, res, { isAdminTest: true });
 });
 
 app.get('/api/admin/logs', requireAdminAuth, (_req, res) => {
@@ -629,6 +683,6 @@ app.get('*', (_req, res) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`OpenWA-OTP running on port ${PORT} (env: ${process.env.NODE_ENV || 'development'})`);
+  console.log(`OpenWA-SMS running on port ${PORT} (env: ${process.env.NODE_ENV || 'development'})`);
   initWhatsApp().catch((err) => console.error('WhatsApp startup failed:', err));
 });

@@ -1,7 +1,7 @@
 {
-  "name": "openwa-otp",
+  "name": "openwa-sms",
   "version": "1.0.0",
-  "description": "Open-source WhatsApp OTP Gateway using the Official Meta WhatsApp Cloud API",
+  "description": "Self-hosted WhatsApp Custom SMS API Gateway using Baileys or Official Meta Cloud API",
   "type": "module",
   "main": "src/index.js",
   "scripts": {
@@ -13,7 +13,8 @@
   },
   "keywords": [
     "whatsapp",
-    "otp",
+    "sms",
+    "messaging",
     "gateway",
     "meta-cloud-api",
     "express"

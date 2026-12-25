@@ -2,17 +2,17 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Modal } from './Modal';
 import { WhatsAppPreview } from './WhatsAppPreview';
 import { TEMPLATE_PRESETS, slugify } from '../lib/utils';
-import type { AppPayload, OtpApp, OtpStyle } from '../types';
+import type { AppPayload, SmsApp } from '../types';
 
 interface AppEditorModalProps {
   open: boolean;
-  editingApp: OtpApp | null;
+  editingApp: SmsApp | null;
   defaultTemplate: string;
   onClose: () => void;
   onSubmit: (payload: AppPayload, editingId: string | null) => Promise<void>;
 }
 
-const VARIABLES = ['{{appName}}', '{{otp}}', '{{expiry}}'];
+const VARIABLES = ['{{appName}}', '{{message}}', '{{name}}'];
 
 export function AppEditorModal({
   open,
@@ -24,11 +24,10 @@ export function AppEditorModal({
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [slugTouched, setSlugTouched] = useState(false);
-  const [otpLength, setOtpLength] = useState<4 | 6>(6);
-  const [otpTtlSeconds, setOtpTtlSeconds] = useState(300);
-  const [otpStyle, setOtpStyle] = useState<OtpStyle>('spaced_grouped');
-  const [boldOtp, setBoldOtp] = useState(true);
-  const [messageTemplate, setMessageTemplate] = useState(defaultTemplate || TEMPLATE_PRESETS.clean);
+  const [defaultCountryCode, setDefaultCountryCode] = useState('91');
+  const [messageTemplate, setMessageTemplate] = useState(
+    defaultTemplate || TEMPLATE_PRESETS.standard
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -41,20 +40,14 @@ export function AppEditorModal({
       setName(editingApp.name);
       setSlug(editingApp.slug);
       setSlugTouched(true);
-      setOtpLength(editingApp.otpLength);
-      setOtpTtlSeconds(editingApp.otpTtlSeconds);
-      setOtpStyle(editingApp.otpStyle);
-      setBoldOtp(editingApp.boldOtp);
+      setDefaultCountryCode(editingApp.defaultCountryCode ?? '91');
       setMessageTemplate(editingApp.messageTemplate || defaultTemplate);
     } else {
       setName('');
       setSlug('');
       setSlugTouched(false);
-      setOtpLength(6);
-      setOtpTtlSeconds(300);
-      setOtpStyle('spaced_grouped');
-      setBoldOtp(true);
-      setMessageTemplate(defaultTemplate || TEMPLATE_PRESETS.clean);
+      setDefaultCountryCode('91');
+      setMessageTemplate(defaultTemplate || TEMPLATE_PRESETS.standard);
     }
   }, [open, editingApp, defaultTemplate]);
 
@@ -83,10 +76,7 @@ export function AppEditorModal({
         {
           name: name.trim(),
           slug: slugify(slug),
-          otpLength,
-          otpTtlSeconds,
-          otpStyle,
-          boldOtp,
+          defaultCountryCode: defaultCountryCode.replace(/\D/g, '').slice(0, 4),
           messageTemplate: messageTemplate.trim(),
         },
         editingApp?.id ?? null
@@ -106,7 +96,7 @@ export function AppEditorModal({
       onClose={onClose}
       size="lg"
       title={editingApp ? `Edit ${editingApp.name}` : 'Create Custom App'}
-      description="Customize endpoint path, OTP formatting, and WhatsApp message design."
+      description="Configure endpoint path, default country code, and message wrapper template."
       dismissable={!saving}
     >
       <form onSubmit={handleSubmit} className="grid gap-5 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
@@ -153,83 +143,39 @@ export function AppEditorModal({
 
           <p className="-mt-2 text-[12px] text-zinc-500 break-all">
             Endpoint:{' '}
-            <span className="font-mono text-zinc-800">/api/v1/apps/{displaySlug}/send-otp</span>
+            <span className="font-mono text-zinc-800">/api/v1/apps/{displaySlug}/send</span>
           </p>
 
-          <div className="grid gap-3 grid-cols-3">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="editor-length" className="text-[12px] font-semibold text-zinc-700">
-                Length
-              </label>
-              <select
-                id="editor-length"
-                value={otpLength}
-                onChange={(e) => setOtpLength(Number(e.target.value) === 4 ? 4 : 6)}
-                className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 text-[13.5px] text-zinc-900 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
-              >
-                <option value={6}>6 digits</option>
-                <option value={4}>4 digits</option>
-              </select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="editor-ttl" className="text-[12px] font-semibold text-zinc-700">
-                Expiry
-              </label>
-              <select
-                id="editor-ttl"
-                value={otpTtlSeconds}
-                onChange={(e) => setOtpTtlSeconds(Number(e.target.value))}
-                className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 text-[13.5px] text-zinc-900 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
-              >
-                <option value={60}>1 min</option>
-                <option value={180}>3 min</option>
-                <option value={300}>5 min</option>
-                <option value={600}>10 min</option>
-              </select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="editor-style" className="text-[12px] font-semibold text-zinc-700">
-                Spacing
-              </label>
-              <select
-                id="editor-style"
-                value={otpStyle}
-                onChange={(e) => setOtpStyle(e.target.value as OtpStyle)}
-                className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 text-[13.5px] text-zinc-900 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
-              >
-                <option value="spaced_grouped">4 8 2  9 1 5</option>
-                <option value="spaced">4 8 2 9 1 5</option>
-                <option value="compact">482915</option>
-              </select>
-            </div>
-          </div>
-
-          <label className="flex cursor-pointer items-center gap-2.5 text-[13.5px] text-zinc-700">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="editor-country-code" className="text-[12.5px] font-semibold text-zinc-700">
+              Default Country Code (for 10-digit numbers)
+            </label>
             <input
-              type="checkbox"
-              checked={boldOtp}
-              onChange={(e) => setBoldOtp(e.target.checked)}
-              className="size-4 rounded accent-emerald-600"
+              id="editor-country-code"
+              type="text"
+              inputMode="numeric"
+              maxLength={4}
+              value={defaultCountryCode}
+              onChange={(e) => setDefaultCountryCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              placeholder="91 (leave empty for E.164 only)"
+              className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 font-mono text-[13.5px] text-zinc-900 transition-colors focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
             />
-            <span>
-              Display OTP in <strong className="font-semibold text-zinc-900">bold</strong>
-            </span>
-          </label>
+          </div>
 
           <div className="flex flex-col gap-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label htmlFor="editor-template" className="text-[12.5px] font-semibold text-zinc-700">
-                Message Design
+                Message Template
               </label>
               <div className="flex items-center gap-1.5">
-                {(['clean', 'minimal', 'strict'] as const).map((preset) => (
+                {(['standard', 'plain', 'alert'] as const).map((preset) => (
                   <button
                     key={preset}
                     type="button"
                     onClick={() => setMessageTemplate(TEMPLATE_PRESETS[preset])}
                     className="rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11.5px] font-medium capitalize text-zinc-600 transition-colors hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700 active:scale-95"
                   >
-                    {preset === 'strict' ? 'Security' : preset}
+                    {preset}
                   </button>
                 ))}
               </div>
@@ -238,7 +184,7 @@ export function AppEditorModal({
               ref={textareaRef}
               id="editor-template"
               rows={6}
-              maxLength={800}
+              maxLength={2000}
               required
               value={messageTemplate}
               onChange={(e) => setMessageTemplate(e.target.value)}
@@ -274,15 +220,12 @@ export function AppEditorModal({
           <WhatsAppPreview
             template={messageTemplate}
             appName={name.trim() || 'MyApp'}
-            otpLength={otpLength}
-            otpStyle={otpStyle}
-            boldOtp={boldOtp}
-            ttlSeconds={otpTtlSeconds}
           />
           <p className="text-[12px] text-zinc-500">
             Supports <span className="font-mono text-zinc-700">*bold*</span>,{' '}
-            <span className="font-mono text-zinc-700">_italic_</span>, and{' '}
-            <span className="font-mono text-zinc-700">~strike~</span>.
+            <span className="font-mono text-zinc-700">_italic_</span>,{' '}
+            <span className="font-mono text-zinc-700">~strike~</span>, and custom{' '}
+            <span className="font-mono text-zinc-700">{'{{variables}}'}</span>.
           </p>
 
           <div className="mt-auto flex flex-col-reverse gap-2 border-t border-zinc-100 pt-4 sm:flex-row sm:justify-end">

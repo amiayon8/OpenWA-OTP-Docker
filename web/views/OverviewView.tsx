@@ -29,13 +29,12 @@ export function OverviewView({
   const metrics = [
     { label: 'Active Numbers', value: whatsapp.provider === 'meta' ? 'Meta' : `${activeCount}/${totalCount}` },
     { label: 'Apps', value: stats.appsCount },
-    { label: 'OTPs Sent', value: stats.sent },
-    { label: 'Verified', value: stats.verified },
+    { label: 'Messages Sent', value: stats.sent },
+    { label: 'Failed', value: stats.failed },
   ];
 
   return (
     <div className="flex w-full min-w-0 flex-col gap-4">
-      {/* Simple Status Banner */}
       <div
         className={cn(
           'flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center sm:justify-between',
@@ -61,7 +60,7 @@ export function OverviewView({
             </p>
             <p className="mt-0.5 text-[13px] text-zinc-600">
               {ready
-                ? 'OTPs rotate automatically across your connected numbers.'
+                ? 'Outgoing messages rotate automatically across your connected numbers.'
                 : 'Open Numbers and enter your phone to get an 8-digit pairing code.'}
             </p>
           </div>
@@ -77,7 +76,6 @@ export function OverviewView({
         </button>
       </div>
 
-      {/* 4 Clean Stats */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {metrics.map((m) => (
           <div
@@ -92,7 +90,6 @@ export function OverviewView({
         ))}
       </div>
 
-      {/* Mobile Quick Actions */}
       <div className="grid grid-cols-2 gap-2.5 sm:hidden">
         <button
           type="button"
@@ -106,17 +103,16 @@ export function OverviewView({
           onClick={() => onNavigate('test')}
           className="rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-[13.5px] font-semibold text-zinc-800 transition-colors hover:bg-zinc-50 active:scale-[0.98]"
         >
-          Send Test OTP
+          Send Test SMS
         </button>
       </div>
 
-      {/* Recent Activity */}
       <section className="w-full min-w-0 overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-xs">
         <div className="flex items-center justify-between gap-3 border-b border-zinc-100 px-4 py-3 md:px-5">
           <div className="min-w-0">
             <h2 className="m-0 text-[15px] font-semibold text-zinc-900">Recent Activity</h2>
             <p className="mt-0.5 truncate text-[12px] text-zinc-500">
-              Masked numbers only — OTPs are never logged.
+              Masked numbers only — message contents are never logged.
             </p>
           </div>
           <button

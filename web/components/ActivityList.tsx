@@ -33,7 +33,7 @@ export function ActivityList({ logs, loading = false }: ActivityListProps) {
         </div>
         <h3 className="mt-3 text-[14px] font-semibold text-zinc-900">No activity yet</h3>
         <p className="mt-1 max-w-xs text-[13px] text-zinc-500 text-pretty">
-          Create a custom app and send a test OTP to see masked delivery events here.
+          Create a custom app and send a test message to see masked delivery events here.
         </p>
       </div>
     );

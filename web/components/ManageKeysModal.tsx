@@ -2,11 +2,11 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Copy, KeyRound, Plus, Trash2 } from 'lucide-react';
 import { Modal } from './Modal';
 import { buildCurlSnippets, copyToClipboard, formatRelativeTime } from '../lib/utils';
-import type { OtpApp } from '../types';
+import type { SmsApp } from '../types';
 
 interface ManageKeysModalProps {
   open: boolean;
-  app: OtpApp | null;
+  app: SmsApp | null;
   baseUrl: string;
   onClose: () => void;
   onCreateKey: (appId: string, name: string) => Promise<{ apiKey: string; keyName: string }>;

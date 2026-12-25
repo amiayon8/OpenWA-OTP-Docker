@@ -1,35 +1,23 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import type { OtpStyle } from '../types';
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-export const TEMPLATE_PRESETS: Record<'clean' | 'minimal' | 'strict', string> = {
-  clean: [
-    '*{{appName}}* — Verification Code',
+export const TEMPLATE_PRESETS: Record<'standard' | 'plain' | 'alert', string> = {
+  standard: [
+    '*{{appName}}*',
     '',
-    'Your one-time password (OTP) is:',
-    '',
-    '{{otp}}',
-    '',
-    'Valid for *{{expiry}} minutes*.',
-    'Do not share this code with anyone.',
+    '{{message}}',
   ].join('\n'),
-  minimal: [
-    '{{otp}} is your *{{appName}}* login code.',
+  plain: '{{message}}',
+  alert: [
+    '*{{appName}} — Notification*',
     '',
-    'Expires in {{expiry}} minutes.',
-  ].join('\n'),
-  strict: [
-    '*Security Notice — {{appName}}*',
+    'Hi {{name}},',
     '',
-    'Use the verification code below to sign in:',
-    '',
-    '{{otp}}',
-    '',
-    'This code expires in *{{expiry}} minutes*. If you did not request this, ignore this message and never share it with anyone.',
+    '{{message}}',
   ].join('\n'),
 };
 
@@ -42,31 +30,17 @@ export function slugify(input: string): string {
     .slice(0, 32);
 }
 
-export function formatSampleOtp(length: number, style: OtpStyle, bold: boolean): string {
-  const raw = length === 4 ? '4829' : '482915';
-  let formatted = raw;
-  if (style === 'spaced_grouped') {
-    formatted = raw.length === 6 ? '4 8 2  9 1 5' : '4 8  2 9';
-  } else if (style === 'spaced') {
-    formatted = raw.split('').join(' ');
-  }
-  return bold ? `*${formatted}*` : formatted;
-}
-
 export function mergeTemplate(opts: {
   template: string;
   appName: string;
-  otpLength: number;
-  otpStyle: OtpStyle;
-  boldOtp: boolean;
-  ttlSeconds: number;
+  sampleMessage?: string;
 }): string {
-  const mins = Math.max(1, Math.round((opts.ttlSeconds || 300) / 60));
-  const otpToken = formatSampleOtp(opts.otpLength, opts.otpStyle, opts.boldOtp);
-  return (opts.template || TEMPLATE_PRESETS.clean)
+  const sample =
+    opts.sampleMessage?.trim() || 'Your order #1042 has shipped and will arrive tomorrow.';
+  return (opts.template || TEMPLATE_PRESETS.standard)
     .replaceAll('{{appName}}', opts.appName || 'MyApp')
-    .replaceAll('{{otp}}', otpToken)
-    .replaceAll('{{expiry}}', String(mins));
+    .replaceAll('{{message}}', sample)
+    .replaceAll('{{name}}', 'Alex');
 }
 
 export function formatClockTime(iso: string): string {
@@ -76,20 +50,20 @@ export function formatClockTime(iso: string): string {
 }
 
 export function buildCurlSnippets(baseUrl: string, slug: string, apiKey = '<YOUR_API_KEY>') {
-  const sendUrl = `${baseUrl}/api/v1/apps/${slug}/send-otp`;
-  const verifyUrl = `${baseUrl}/api/v1/apps/${slug}/verify-otp`;
+  const sendUrl = `${baseUrl}/api/v1/apps/${slug}/send`;
+  const bulkUrl = `${baseUrl}/api/v1/apps/${slug}/send-bulk`;
   return {
     sendCurl: [
       `curl -X POST "${sendUrl}" \\`,
       `  -H "Content-Type: application/json" \\`,
       `  -H "x-api-key: ${apiKey}" \\`,
-      `  -d '{"phone": "9876543210"}'`,
+      `  -d '{"phone": "919876543210", "message": "Hello from WhatsApp SMS API!"}'`,
     ].join('\n'),
-    verifyCurl: [
-      `curl -X POST "${verifyUrl}" \\`,
+    bulkCurl: [
+      `curl -X POST "${bulkUrl}" \\`,
       `  -H "Content-Type: application/json" \\`,
       `  -H "x-api-key: ${apiKey}" \\`,
-      `  -d '{"phone": "9876543210", "otp": "123456"}'`,
+      `  -d '{"phones": ["919876543210", "919812345678"], "message": "Flash sale starts now!"}'`,
     ].join('\n'),
   };
 }
@@ -125,10 +99,9 @@ export function formatRelativeTime(iso: string | null): string {
 }
 
 export const EVENT_META: Record<string, { label: string; tone: 'ok' | 'warn' | 'err' | 'neutral' }> = {
-  otp_sent: { label: 'OTP Sent', tone: 'ok' },
-  otp_verified: { label: 'Verified', tone: 'ok' },
+  sms_sent: { label: 'SMS Sent', tone: 'ok' },
+  bulk_sent: { label: 'Bulk Sent', tone: 'ok' },
   send_failed: { label: 'Send Failed', tone: 'err' },
-  verify_failed: { label: 'Verify Failed', tone: 'warn' },
   invalid_key: { label: 'Blocked Key', tone: 'err' },
   ip_blocked: { label: 'IP Blocked', tone: 'err' },
   admin_login: { label: 'Admin Login', tone: 'ok' },

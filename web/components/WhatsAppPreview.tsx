@@ -1,19 +1,14 @@
 import { Fragment, type ReactNode } from 'react';
 import { CheckCheck } from 'lucide-react';
 import { mergeTemplate } from '../lib/utils';
-import type { OtpStyle } from '../types';
 
 interface WhatsAppPreviewProps {
   template: string;
   appName: string;
-  otpLength: number;
-  otpStyle: OtpStyle;
-  boldOtp: boolean;
-  ttlSeconds: number;
+  sampleMessage?: string;
 }
 
 function renderFormattedLine(line: string, lineKey: number): ReactNode {
-  // Parse *bold*, _italic_, ~strike~ safely into React nodes (no HTML injection)
   const regex = /(\*[^*\n]+\*|_[^_\n]+_|~[^~\n]+~)/g;
   const parts = line.split(regex);
   return parts.map((part, i) => {
