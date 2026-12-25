@@ -670,6 +670,14 @@ app.post('/api/admin/apps/:id/test-send', requireAdminAuth, sendLimiter, (req, r
   handleSendSmsForApp(targetApp, req.body, res, { isAdminTest: true });
 });
 
+app.post('/api/admin/apps/:id/test-send-bulk', requireAdminAuth, bulkLimiter, (req, res) => {
+  const targetApp = getAppById(req.params.id);
+  if (!targetApp) {
+    return res.status(404).json({ ok: false, error: 'App not found.' });
+  }
+  handleSendBulkSmsForApp(targetApp, req.body, res);
+});
+
 app.get('/api/admin/logs', requireAdminAuth, (_req, res) => {
   res.json({ ok: true, logs: listLogs(50), stats: getSummaryStats() });
 });

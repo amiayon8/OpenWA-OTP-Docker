@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Modal } from './Modal';
 import { WhatsAppPreview } from './WhatsAppPreview';
-import { TEMPLATE_PRESETS, slugify } from '../lib/utils';
+import { TEMPLATE_PRESETS, extractTemplateVariables, slugify } from '../lib/utils';
 import type { AppPayload, SmsApp } from '../types';
 
 interface AppEditorModalProps {
@@ -12,7 +12,7 @@ interface AppEditorModalProps {
   onSubmit: (payload: AppPayload, editingId: string | null) => Promise<void>;
 }
 
-const VARIABLES = ['{{appName}}', '{{message}}', '{{name}}'];
+const VARIABLES = ['{{appName}}', '{{message}}', '{{name}}', '{{orderId}}', '{{status}}'];
 
 export function AppEditorModal({
   open,
@@ -89,6 +89,7 @@ export function AppEditorModal({
   };
 
   const displaySlug = slugify(slug) || 'your-app';
+  const detectedVars = extractTemplateVariables(messageTemplate);
 
   return (
     <Modal
@@ -167,8 +168,8 @@ export function AppEditorModal({
               <label htmlFor="editor-template" className="text-[12.5px] font-semibold text-zinc-700">
                 Message Template
               </label>
-              <div className="flex items-center gap-1.5">
-                {(['standard', 'plain', 'alert'] as const).map((preset) => (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(['standard', 'plain', 'order', 'alert'] as const).map((preset) => (
                   <button
                     key={preset}
                     type="button"
@@ -190,19 +191,32 @@ export function AppEditorModal({
               onChange={(e) => setMessageTemplate(e.target.value)}
               className="w-full resize-y rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-[13.5px] leading-relaxed text-zinc-900 transition-colors focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
             />
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11.5px] text-zinc-500">Insert:</span>
-              {VARIABLES.map((token) => (
-                <button
-                  key={token}
-                  type="button"
-                  onClick={() => handleInsertVariable(token)}
-                  className="rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 font-mono text-[11.5px] text-zinc-700 transition-colors hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700 active:scale-95"
-                >
-                  {token}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11.5px] text-zinc-500">Insert:</span>
+                {VARIABLES.map((token) => (
+                  <button
+                    key={token}
+                    type="button"
+                    onClick={() => handleInsertVariable(token)}
+                    className="rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 font-mono text-[11.5px] text-zinc-700 transition-colors hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700 active:scale-95"
+                  >
+                    {token}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[11px] text-zinc-400 tabular-nums">
+                {messageTemplate.length}/2000
+              </span>
             </div>
+            {detectedVars.length > 0 && (
+              <p className="m-0 text-[11.5px] text-zinc-500">
+                Custom variables:{' '}
+                <span className="font-mono text-zinc-700">
+                  {detectedVars.map((v) => `{{${v}}}`).join(', ')}
+                </span>
+              </p>
+            )}
           </div>
 
           {error && (
@@ -224,8 +238,9 @@ export function AppEditorModal({
           <p className="text-[12px] text-zinc-500">
             Supports <span className="font-mono text-zinc-700">*bold*</span>,{' '}
             <span className="font-mono text-zinc-700">_italic_</span>,{' '}
-            <span className="font-mono text-zinc-700">~strike~</span>, and custom{' '}
-            <span className="font-mono text-zinc-700">{'{{variables}}'}</span>.
+            <span className="font-mono text-zinc-700">~strike~</span>,{' '}
+            <span className="font-mono text-zinc-700">`code`</span>, and any{' '}
+            <span className="font-mono text-zinc-700">{'{{variable}}'}</span>.
           </p>
 
           <div className="mt-auto flex flex-col-reverse gap-2 border-t border-zinc-100 pt-4 sm:flex-row sm:justify-end">

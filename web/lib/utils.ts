@@ -5,13 +5,22 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-export const TEMPLATE_PRESETS: Record<'standard' | 'plain' | 'alert', string> = {
+export const TEMPLATE_PRESETS: Record<'standard' | 'plain' | 'order' | 'alert', string> = {
   standard: [
     '*{{appName}}*',
     '',
     '{{message}}',
   ].join('\n'),
   plain: '{{message}}',
+  order: [
+    '*{{appName}}* — Order Update',
+    '',
+    'Hi {{name}},',
+    '',
+    'Your order *#{{orderId}}* is now *{{status}}*.',
+    '',
+    '{{message}}',
+  ].join('\n'),
   alert: [
     '*{{appName}} — Notification*',
     '',
@@ -30,17 +39,59 @@ export function slugify(input: string): string {
     .slice(0, 32);
 }
 
+export function extractTemplateVariables(template: string): string[] {
+  const matches = template.matchAll(/\{\{([a-zA-Z0-9_]+)\}\}/g);
+  const vars: string[] = [];
+  const seen = new Set<string>(['appName', 'message']);
+  for (const m of matches) {
+    const name = m[1];
+    if (name && !seen.has(name)) {
+      seen.add(name);
+      vars.push(name);
+    }
+  }
+  return vars;
+}
+
+const SAMPLE_DEFAULTS: Record<string, string> = {
+  name: 'Alex',
+  orderId: '1042',
+  status: 'Shipped',
+  amount: '$49.00',
+  date: 'Dec 25',
+};
+
 export function mergeTemplate(opts: {
   template: string;
   appName: string;
   sampleMessage?: string;
+  variables?: Record<string, string>;
+  raw?: boolean;
 }): string {
   const sample =
-    opts.sampleMessage?.trim() || 'Your order #1042 has shipped and will arrive tomorrow.';
-  return (opts.template || TEMPLATE_PRESETS.standard)
+    opts.sampleMessage !== undefined
+      ? opts.sampleMessage
+      : 'Your order #1042 has shipped and will arrive tomorrow.';
+
+  if (opts.raw) {
+    return sample;
+  }
+
+  let result = (opts.template || TEMPLATE_PRESETS.standard)
     .replaceAll('{{appName}}', opts.appName || 'MyApp')
-    .replaceAll('{{message}}', sample)
-    .replaceAll('{{name}}', 'Alex');
+    .replaceAll('{{message}}', sample);
+
+  const customVars = extractTemplateVariables(result);
+  for (const key of customVars) {
+    const provided = opts.variables?.[key];
+    const value =
+      provided !== undefined && provided !== ''
+        ? provided
+        : SAMPLE_DEFAULTS[key] || `[${key}]`;
+    result = result.replaceAll(`{{${key}}}`, value);
+  }
+
+  return result;
 }
 
 export function formatClockTime(iso: string): string {

@@ -6,10 +6,12 @@ interface WhatsAppPreviewProps {
   template: string;
   appName: string;
   sampleMessage?: string;
+  variables?: Record<string, string>;
+  raw?: boolean;
 }
 
 function renderFormattedLine(line: string, lineKey: number): ReactNode {
-  const regex = /(\*[^*\n]+\*|_[^_\n]+_|~[^~\n]+~)/g;
+  const regex = /(\*[^*\n]+\*|_[^_\n]+_|~[^~\n]+~|`[^`\n]+`)/g;
   const parts = line.split(regex);
   return parts.map((part, i) => {
     const key = `${lineKey}-${i}`;
@@ -34,26 +36,37 @@ function renderFormattedLine(line: string, lineKey: number): ReactNode {
         </del>
       );
     }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code key={key} className="rounded bg-zinc-100 px-1 py-0.5 font-mono text-[12.5px] text-zinc-800">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
     return <Fragment key={key}>{part}</Fragment>;
   });
 }
 
 export function WhatsAppPreview(props: WhatsAppPreviewProps) {
   const merged = mergeTemplate(props);
-  const lines = merged.split('\n');
+  const lines = merged ? merged.split('\n') : [''];
 
   return (
     <div className="w-full min-w-0 overflow-hidden rounded-xl border border-zinc-200 bg-[#ebe6de] p-3.5 sm:p-5">
       <div className="min-w-0 max-w-[94%] rounded-xl rounded-tl-xs bg-white px-3.5 py-2.5 shadow-sm">
         <div className="text-[14px] leading-[1.45] text-[#111b21] break-words">
-          {lines.map((line, idx) =>
-            line === '' ? (
-              <div key={idx} className="h-2.5" aria-hidden="true" />
-            ) : (
-              <p key={idx} className="m-0">
-                {renderFormattedLine(line, idx)}
-              </p>
+          {merged ? (
+            lines.map((line, idx) =>
+              line === '' ? (
+                <div key={idx} className="h-2.5" aria-hidden="true" />
+              ) : (
+                <p key={idx} className="m-0">
+                  {renderFormattedLine(line, idx)}
+                </p>
+              )
             )
+          ) : (
+            <p className="m-0 italic text-zinc-400">Type a message to preview…</p>
           )}
         </div>
         <div className="mt-1.5 flex items-center justify-end gap-1 text-[10.5px] text-zinc-500 tabular-nums">

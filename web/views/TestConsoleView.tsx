@@ -1,8 +1,8 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Plus, Send } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Plus, Send, Users } from 'lucide-react';
 import { WhatsAppPreview } from '../components/WhatsAppPreview';
 import { ApiError, apiRequest } from '../lib/api';
-import { cn } from '../lib/utils';
+import { cn, extractTemplateVariables, mergeTemplate } from '../lib/utils';
 import type { SmsApp } from '../types';
 
 interface TestConsoleViewProps {
@@ -13,6 +13,8 @@ interface TestConsoleViewProps {
   onActivityChanged: () => void;
 }
 
+type SendMode = 'single' | 'bulk';
+
 export function TestConsoleView({
   apps,
   selectedAppId,
@@ -20,8 +22,11 @@ export function TestConsoleView({
   onCreateApp,
   onActivityChanged,
 }: TestConsoleViewProps) {
+  const [mode, setMode] = useState<SendMode>('single');
   const [phone, setPhone] = useState('');
+  const [bulkPhonesText, setBulkPhonesText] = useState('');
   const [message, setMessage] = useState('Hello! Your order #1042 has been dispatched.');
+  const [variables, setVariables] = useState<Record<string, string>>({});
   const [rawMode, setRawMode] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendMsg, setSendMsg] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
@@ -36,6 +41,26 @@ export function TestConsoleView({
   }, [apps, selectedAppId, onSelectApp]);
 
   const activeApp = apps.find((a) => a.id === selectedAppId) || apps[0] || null;
+
+  const templateVars = useMemo(
+    () => (activeApp ? extractTemplateVariables(activeApp.messageTemplate || '') : []),
+    [activeApp]
+  );
+
+  const hasMessageSlot = useMemo(() => {
+    if (!activeApp) return true;
+    const tpl = activeApp.messageTemplate || '';
+    return tpl.includes('{{message}}') || templateVars.length === 0;
+  }, [activeApp, templateVars]);
+
+  const parsedBulkPhones = useMemo(
+    () =>
+      bulkPhonesText
+        .split(/[\n,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    [bulkPhonesText]
+  );
 
   if (!activeApp) {
     return (
@@ -59,26 +84,61 @@ export function TestConsoleView({
     );
   }
 
+  const previewText = mergeTemplate({
+    template: activeApp.messageTemplate,
+    appName: activeApp.name,
+    sampleMessage: message,
+    variables,
+    raw: rawMode,
+  });
+
   const handleSend = async (e: FormEvent) => {
     e.preventDefault();
     setSending(true);
     setSendMsg(null);
     try {
-      const data = await apiRequest<Record<string, unknown>>(
-        `/api/admin/apps/${activeApp.id}/test-send`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            phone: phone.trim(),
-            message: message.trim(),
-            raw: rawMode,
-          }),
+      const payloadVars: Record<string, string> = {};
+      if (!rawMode) {
+        for (const key of templateVars) {
+          if (variables[key]?.trim()) {
+            payloadVars[key] = variables[key].trim();
+          }
         }
-      );
-      setSendMsg({
-        text: typeof data.message === 'string' ? data.message : 'Message sent on WhatsApp.',
-        tone: 'ok',
+      }
+
+      const url =
+        mode === 'bulk'
+          ? `/api/admin/apps/${activeApp.id}/test-send-bulk`
+          : `/api/admin/apps/${activeApp.id}/test-send`;
+
+      const body =
+        mode === 'bulk'
+          ? {
+              phones: parsedBulkPhones,
+              message: message.trim(),
+              variables: payloadVars,
+              raw: rawMode,
+            }
+          : {
+              phone: phone.trim(),
+              message: message.trim(),
+              variables: payloadVars,
+              raw: rawMode,
+            };
+
+      const data = await apiRequest<Record<string, unknown>>(url, {
+        method: 'POST',
+        body: JSON.stringify(body),
       });
+
+      const okText =
+        mode === 'bulk'
+          ? `Sent ${String(data.sent ?? 0)}/${String(data.total ?? 0)} messages.`
+          : typeof data.message === 'string'
+            ? data.message
+            : 'Message sent on WhatsApp.';
+
+      setSendMsg({ text: okText, tone: 'ok' });
       setLastStatus('200 OK');
       setLastResponse(JSON.stringify(data, null, 2));
       onActivityChanged();
@@ -98,6 +158,38 @@ export function TestConsoleView({
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 items-start w-full min-w-0">
       <div className="w-full min-w-0 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-xs sm:p-6">
         <form onSubmit={handleSend} className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[12.5px] font-semibold text-zinc-700">Delivery Mode</span>
+            <div className="inline-flex rounded-xl border border-zinc-200 bg-zinc-50 p-1">
+              <button
+                type="button"
+                onClick={() => setMode('single')}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-[12px] font-semibold transition-colors',
+                  mode === 'single'
+                    ? 'border border-zinc-200/70 bg-white text-zinc-900 shadow-2xs'
+                    : 'text-zinc-500 hover:text-zinc-900'
+                )}
+              >
+                <Send className="size-3" aria-hidden="true" />
+                Single
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('bulk')}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-[12px] font-semibold transition-colors',
+                  mode === 'bulk'
+                    ? 'border border-zinc-200/70 bg-white text-zinc-900 shadow-2xs'
+                    : 'text-zinc-500 hover:text-zinc-900'
+                )}
+              >
+                <Users className="size-3" aria-hidden="true" />
+                Bulk
+              </button>
+            </div>
+          </div>
+
           <div className="flex flex-col gap-1.5">
             <label htmlFor="test-app" className="text-[12.5px] font-semibold text-zinc-700">
               Select App Endpoint
@@ -116,37 +208,91 @@ export function TestConsoleView({
             </select>
           </div>
 
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="test-phone" className="text-[12.5px] font-semibold text-zinc-700">
-              Recipient WhatsApp Number
-            </label>
-            <input
-              id="test-phone"
-              type="tel"
-              inputMode="numeric"
-              required
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="919876543210"
-              className="w-full rounded-lg border border-zinc-300 bg-white px-3.5 py-2.5 text-[14px] text-zinc-900 tabular-nums focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
-            />
-          </div>
+          {mode === 'single' ? (
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="test-phone" className="text-[12.5px] font-semibold text-zinc-700">
+                Recipient WhatsApp Number
+              </label>
+              <input
+                id="test-phone"
+                type="tel"
+                inputMode="numeric"
+                required
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="919876543210"
+                className="w-full rounded-lg border border-zinc-300 bg-white px-3.5 py-2.5 text-[14px] text-zinc-900 tabular-nums focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+              />
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="test-bulk-phones" className="text-[12.5px] font-semibold text-zinc-700">
+                  Recipient Numbers (up to 50)
+                </label>
+                <span className="text-[11.5px] text-zinc-500 tabular-nums">
+                  {parsedBulkPhones.length} {parsedBulkPhones.length === 1 ? 'number' : 'numbers'}
+                </span>
+              </div>
+              <textarea
+                id="test-bulk-phones"
+                rows={3}
+                required
+                value={bulkPhonesText}
+                onChange={(e) => setBulkPhonesText(e.target.value)}
+                placeholder={'919876543210\n919812345678'}
+                className="w-full resize-y rounded-lg border border-zinc-300 bg-white px-3.5 py-2.5 font-mono text-[13px] text-zinc-900 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+              />
+            </div>
+          )}
 
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="test-message" className="text-[12.5px] font-semibold text-zinc-700">
-              Custom Message
-            </label>
-            <textarea
-              id="test-message"
-              rows={4}
-              maxLength={4096}
-              required
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              placeholder="Type the message you want to send..."
-              className="w-full resize-y rounded-lg border border-zinc-300 bg-white px-3.5 py-2.5 text-[13.5px] leading-relaxed text-zinc-900 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
-            />
-          </div>
+          {!rawMode && templateVars.length > 0 && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {templateVars.map((varName) => (
+                <div key={varName} className="flex flex-col gap-1">
+                  <label
+                    htmlFor={`var-${varName}`}
+                    className="font-mono text-[12px] font-semibold text-zinc-700"
+                  >
+                    {`{{${varName}}}`}
+                  </label>
+                  <input
+                    id={`var-${varName}`}
+                    type="text"
+                    value={variables[varName] || ''}
+                    onChange={(e) =>
+                      setVariables((prev) => ({ ...prev, [varName]: e.target.value }))
+                    }
+                    placeholder={`Enter ${varName}`}
+                    className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[13.5px] text-zinc-900 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {(rawMode || hasMessageSlot) && (
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="test-message" className="text-[12.5px] font-semibold text-zinc-700">
+                  {rawMode ? 'Raw Message' : 'Custom Message'}
+                </label>
+                <span className="text-[11px] text-zinc-400 tabular-nums">
+                  {previewText.length}/4096
+                </span>
+              </div>
+              <textarea
+                id="test-message"
+                rows={4}
+                maxLength={4096}
+                required={rawMode || templateVars.length === 0}
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                placeholder="Type the message you want to send..."
+                className="w-full resize-y rounded-lg border border-zinc-300 bg-white px-3.5 py-2.5 text-[13.5px] leading-relaxed text-zinc-900 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+              />
+            </div>
+          )}
 
           <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-zinc-700">
             <input
@@ -164,7 +310,11 @@ export function TestConsoleView({
             className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-[13.5px] font-semibold text-white transition-colors hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-55"
           >
             <Send className="size-4" aria-hidden="true" />
-            {sending ? 'Sending…' : 'Send Test Message'}
+            {sending
+              ? 'Sending…'
+              : mode === 'bulk'
+                ? `Send Bulk (${parsedBulkPhones.length})`
+                : 'Send Test Message'}
           </button>
 
           {sendMsg && (
@@ -192,14 +342,16 @@ export function TestConsoleView({
             </p>
           </div>
           <span className="shrink-0 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-0.5 text-[11.5px] font-medium text-zinc-700 tabular-nums">
-            {rawMode ? 'Raw' : 'Templated'}
+            {rawMode ? 'Raw' : 'Templated'} · {previewText.length}c
           </span>
         </div>
 
         <WhatsAppPreview
-          template={rawMode ? '{{message}}' : activeApp.messageTemplate}
+          template={activeApp.messageTemplate}
           appName={activeApp.name}
           sampleMessage={message}
+          variables={variables}
+          raw={rawMode}
         />
 
         <div className="w-full min-w-0 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">
