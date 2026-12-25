@@ -3,7 +3,7 @@ import { Plus, Send, Users } from 'lucide-react';
 import { WhatsAppPreview } from '../components/WhatsAppPreview';
 import { ApiError, apiRequest } from '../lib/api';
 import { cn, extractTemplateVariables, mergeTemplate } from '../lib/utils';
-import type { SmsApp } from '../types';
+import type { SmsApp, WhatsAppGroup } from '../types';
 
 interface TestConsoleViewProps {
   apps: SmsApp[];
@@ -24,6 +24,7 @@ export function TestConsoleView({
 }: TestConsoleViewProps) {
   const [mode, setMode] = useState<SendMode>('single');
   const [phone, setPhone] = useState('');
+  const [groups, setGroups] = useState<WhatsAppGroup[]>([]);
   const [bulkPhonesText, setBulkPhonesText] = useState('');
   const [message, setMessage] = useState('Hello! Your order #1042 has been dispatched.');
   const [variables, setVariables] = useState<Record<string, string>>({});
@@ -39,6 +40,12 @@ export function TestConsoleView({
       onSelectApp(apps[0].id);
     }
   }, [apps, selectedAppId, onSelectApp]);
+
+  useEffect(() => {
+    apiRequest<{ ok: boolean; groups: WhatsAppGroup[] }>('/api/admin/groups')
+      .then((res) => setGroups(res.groups || []))
+      .catch(() => {});
+  }, []);
 
   const activeApp = apps.find((a) => a.id === selectedAppId) || apps[0] || null;
 
@@ -210,17 +217,35 @@ export function TestConsoleView({
 
           {mode === 'single' ? (
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="test-phone" className="text-[12.5px] font-semibold text-zinc-700">
-                Recipient WhatsApp Number
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="test-phone" className="text-[12.5px] font-semibold text-zinc-700">
+                  Recipient Number or Group JID
+                </label>
+                {groups.length > 0 && (
+                  <select
+                    aria-label="Pick a WhatsApp group"
+                    value={groups.some((g) => g.id === phone) ? phone : ''}
+                    onChange={(e) => {
+                      if (e.target.value) setPhone(e.target.value);
+                    }}
+                    className="max-w-[180px] truncate rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[11.5px] text-zinc-700"
+                  >
+                    <option value="">Pick a group…</option>
+                    {groups.map((g) => (
+                      <option key={`${g.senderId}:${g.id}`} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
               <input
                 id="test-phone"
-                type="tel"
-                inputMode="numeric"
+                type="text"
                 required
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                placeholder="919876543210"
+                placeholder="919876543210 or 120363...@g.us"
                 className="w-full rounded-lg border border-zinc-300 bg-white px-3.5 py-2.5 text-[14px] text-zinc-900 tabular-nums focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
               />
             </div>

@@ -95,10 +95,88 @@ function getOrCreateRuntime(senderId) {
       gen: 0,
       reconnectTimer: null,
       retries: 0,
+      chats: new Map(),
+      groups: new Map(),
+      groupsFetchedAt: 0,
     };
     runtimes.set(senderId, rt);
   }
   return rt;
+}
+
+function extractMessageText(msg) {
+  const m = msg?.message;
+  if (!m) return '';
+  if (typeof m.conversation === 'string') return m.conversation;
+  if (typeof m.extendedTextMessage?.text === 'string') return m.extendedTextMessage.text;
+  if (typeof m.imageMessage?.caption === 'string') return m.imageMessage.caption || '[Image]';
+  if (typeof m.videoMessage?.caption === 'string') return m.videoMessage.caption || '[Video]';
+  if (typeof m.documentMessage?.caption === 'string') return m.documentMessage.caption || '[Document]';
+  if (m.imageMessage) return '[Image]';
+  if (m.videoMessage) return '[Video]';
+  if (m.audioMessage) return '[Audio]';
+  if (m.documentMessage) return '[Document]';
+  return '';
+}
+
+function toTimestampMs(rawTs) {
+  if (!rawTs) return 0;
+  const num = typeof rawTs === 'object' && typeof rawTs.toNumber === 'function'
+    ? rawTs.toNumber()
+    : Number(rawTs);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return num < 1e12 ? num * 1000 : num;
+}
+
+function upsertRuntimeChat(rt, chat) {
+  const id = String(chat?.id || '').trim();
+  if (!id || id === 'status@broadcast' || id.endsWith('@broadcast')) return;
+  const isGroup = id.endsWith('@g.us');
+  const existing = rt.chats.get(id) || {
+    id,
+    name: isGroup ? 'Unnamed Group' : formatJidPhone(id) || id.split('@')[0],
+    isGroup,
+    unreadCount: 0,
+    lastMessageAt: 0,
+    lastMessage: '',
+  };
+
+  const nextName = chat.name || chat.subject || chat.verifiedName;
+  if (nextName) existing.name = String(nextName).slice(0, 100);
+  if (typeof chat.unreadCount === 'number') existing.unreadCount = Math.max(0, chat.unreadCount);
+  const ts = toTimestampMs(chat.conversationTimestamp || chat.lastMessageAt);
+  if (ts > existing.lastMessageAt) existing.lastMessageAt = ts;
+  if (typeof chat.lastMessage === 'string' && chat.lastMessage) {
+    existing.lastMessage = chat.lastMessage.slice(0, 160);
+  }
+  rt.chats.set(id, existing);
+}
+
+async function refreshGroupsForSender(senderId) {
+  const rt = runtimes.get(senderId);
+  if (!rt?.sock || !rt.ready || typeof rt.sock.groupFetchAllParticipating !== 'function') {
+    return [];
+  }
+  const map = await rt.sock.groupFetchAllParticipating();
+  rt.groups.clear();
+  for (const [jid, meta] of Object.entries(map || {})) {
+    const entry = {
+      id: jid,
+      name: String(meta?.subject || 'Unnamed Group').slice(0, 100),
+      participantsCount: Array.isArray(meta?.participants) ? meta.participants.length : 0,
+      announce: Boolean(meta?.announce),
+      restrict: Boolean(meta?.restrict),
+      description: String(meta?.desc || '').slice(0, 240),
+    };
+    rt.groups.set(jid, entry);
+    upsertRuntimeChat(rt, {
+      id: jid,
+      name: entry.name,
+      conversationTimestamp: meta?.creation || 0,
+    });
+  }
+  rt.groupsFetchedAt = Date.now();
+  return Array.from(rt.groups.values());
 }
 
 function stopRuntimeSocket(senderId) {
@@ -169,6 +247,74 @@ async function createBaileysSocketForSender(senderId, { onQrReady } = {}) {
     }
   });
 
+  nextSock.ev.on('messaging-history.set', ({ chats = [], messages = [] }) => {
+    if (gen !== rt.gen) return;
+    for (const c of chats) upsertRuntimeChat(rt, c);
+    for (const msg of messages) {
+      const jid = msg?.key?.remoteJid;
+      if (!jid) continue;
+      upsertRuntimeChat(rt, {
+        id: jid,
+        name: !msg.key.fromMe && !jid.endsWith('@g.us') ? msg.pushName : undefined,
+        conversationTimestamp: msg.messageTimestamp,
+        lastMessage: extractMessageText(msg),
+      });
+    }
+  });
+
+  nextSock.ev.on('chats.upsert', (chats) => {
+    if (gen !== rt.gen) return;
+    for (const c of chats || []) upsertRuntimeChat(rt, c);
+  });
+
+  nextSock.ev.on('chats.update', (updates) => {
+    if (gen !== rt.gen) return;
+    for (const u of updates || []) upsertRuntimeChat(rt, u);
+  });
+
+  nextSock.ev.on('messages.upsert', ({ messages }) => {
+    if (gen !== rt.gen) return;
+    for (const msg of messages || []) {
+      const jid = msg?.key?.remoteJid;
+      if (!jid) continue;
+      upsertRuntimeChat(rt, {
+        id: jid,
+        name: !msg.key.fromMe && !jid.endsWith('@g.us') ? msg.pushName : undefined,
+        conversationTimestamp: msg.messageTimestamp,
+        lastMessage: extractMessageText(msg),
+      });
+    }
+  });
+
+  nextSock.ev.on('groups.upsert', (groups) => {
+    if (gen !== rt.gen) return;
+    for (const g of groups || []) {
+      if (!g?.id) continue;
+      rt.groups.set(g.id, {
+        id: g.id,
+        name: String(g.subject || 'Unnamed Group').slice(0, 100),
+        participantsCount: Array.isArray(g.participants) ? g.participants.length : 0,
+        announce: Boolean(g.announce),
+        restrict: Boolean(g.restrict),
+        description: String(g.desc || '').slice(0, 240),
+      });
+      upsertRuntimeChat(rt, { id: g.id, name: g.subject });
+    }
+  });
+
+  nextSock.ev.on('groups.update', (updates) => {
+    if (gen !== rt.gen) return;
+    for (const u of updates || []) {
+      if (!u?.id) continue;
+      const existing = rt.groups.get(u.id);
+      if (existing && u.subject) {
+        existing.name = String(u.subject).slice(0, 100);
+        rt.groups.set(u.id, existing);
+      }
+      if (u.subject) upsertRuntimeChat(rt, { id: u.id, name: u.subject });
+    }
+  });
+
   nextSock.ev.on('connection.update', (update) => {
     if (gen !== rt.gen) return;
     const { connection, lastDisconnect, qr } = update;
@@ -195,6 +341,7 @@ async function createBaileysSocketForSender(senderId, { onQrReady } = {}) {
         lastError: null,
       });
       console.log(`Sender connected [${senderId}]: ${current?.label || senderId}`);
+      refreshGroupsForSender(senderId).catch(() => {});
     } else if (connection === 'close') {
       rt.ready = false;
       const code = lastDisconnect?.error?.output?.statusCode;
@@ -658,33 +805,181 @@ async function sendViaMetaApi({ to, text }) {
   return { id: data?.messages?.[0]?.id ?? null, senderId: 'meta', senderLabel: 'Meta Cloud API' };
 }
 
-export async function sendWhatsAppMessage({ to, text }) {
+export async function listGroups({ senderId = null, refresh = false } = {}) {
   if (PROVIDER === 'dev') {
-    console.log(`[DEV_MODE] Simulated WhatsApp SMS to +${to}`);
+    return [
+      {
+        id: '120363042123456789@g.us',
+        name: 'Customer Support Team',
+        participantsCount: 14,
+        announce: false,
+        restrict: false,
+        description: 'Internal support alerts & escalations',
+        senderId: 'dev',
+        senderLabel: 'DEV Simulator',
+      },
+      {
+        id: '120363098765432100@g.us',
+        name: 'VIP Order Alerts',
+        participantsCount: 6,
+        announce: true,
+        restrict: false,
+        description: 'Automated order notifications',
+        senderId: 'dev',
+        senderLabel: 'DEV Simulator',
+      },
+    ];
+  }
+
+  if (PROVIDER === 'meta') {
+    return [];
+  }
+
+  const senders = listRawSenders().filter((s) => !senderId || s.id === senderId);
+  const results = [];
+
+  for (const s of senders) {
+    const rt = runtimes.get(s.id);
+    if (!rt?.ready || !rt.sock) continue;
+    if (refresh || Date.now() - rt.groupsFetchedAt > 60_000) {
+      await refreshGroupsForSender(s.id).catch(() => {});
+    }
+    for (const g of rt.groups.values()) {
+      results.push({
+        ...g,
+        senderId: s.id,
+        senderLabel: s.label,
+      });
+    }
+  }
+
+  return results.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export async function listChats({ senderId = null, type = 'all', refresh = false } = {}) {
+  if (PROVIDER === 'dev') {
+    const mockChats = [
+      {
+        id: '120363042123456789@g.us',
+        name: 'Customer Support Team',
+        isGroup: true,
+        unreadCount: 2,
+        lastMessageAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+        lastMessage: 'Order #1042 ticket resolved',
+        participantsCount: 14,
+        senderId: 'dev',
+        senderLabel: 'DEV Simulator',
+      },
+      {
+        id: '919876543210@s.whatsapp.net',
+        name: 'Alex Rivera',
+        isGroup: false,
+        unreadCount: 0,
+        lastMessageAt: new Date(Date.now() - 18 * 60_000).toISOString(),
+        lastMessage: 'Thanks for the shipping update!',
+        participantsCount: 0,
+        senderId: 'dev',
+        senderLabel: 'DEV Simulator',
+      },
+      {
+        id: '120363098765432100@g.us',
+        name: 'VIP Order Alerts',
+        isGroup: true,
+        unreadCount: 0,
+        lastMessageAt: new Date(Date.now() - 45 * 60_000).toISOString(),
+        lastMessage: 'New VIP order placed ($249.00)',
+        participantsCount: 6,
+        senderId: 'dev',
+        senderLabel: 'DEV Simulator',
+      },
+    ];
+    if (type === 'groups') return mockChats.filter((c) => c.isGroup);
+    if (type === 'direct') return mockChats.filter((c) => !c.isGroup);
+    return mockChats;
+  }
+
+  if (PROVIDER === 'meta') {
+    return [];
+  }
+
+  await listGroups({ senderId, refresh });
+
+  const senders = listRawSenders().filter((s) => !senderId || s.id === senderId);
+  const results = [];
+
+  for (const s of senders) {
+    const rt = runtimes.get(s.id);
+    if (!rt) continue;
+    for (const c of rt.chats.values()) {
+      if (type === 'groups' && !c.isGroup) continue;
+      if (type === 'direct' && c.isGroup) continue;
+      const groupMeta = c.isGroup ? rt.groups.get(c.id) : null;
+      results.push({
+        id: c.id,
+        name: c.name,
+        isGroup: c.isGroup,
+        unreadCount: c.unreadCount || 0,
+        lastMessageAt: c.lastMessageAt ? new Date(c.lastMessageAt).toISOString() : null,
+        lastMessage: c.lastMessage || '',
+        participantsCount: groupMeta?.participantsCount || 0,
+        senderId: s.id,
+        senderLabel: s.label,
+      });
+    }
+  }
+
+  return results.sort((a, b) => {
+    const ta = a.lastMessageAt ? Date.parse(a.lastMessageAt) : 0;
+    const tb = b.lastMessageAt ? Date.parse(b.lastMessageAt) : 0;
+    if (tb !== ta) return tb - ta;
+    return a.name.localeCompare(b.name);
+  });
+}
+
+export async function sendWhatsAppMessage({ to, text, senderId = null }) {
+  const rawTarget = String(to || '').trim();
+  const isJid = rawTarget.includes('@');
+  const isGroup = rawTarget.endsWith('@g.us');
+  const jid = isJid ? rawTarget : `${rawTarget}@s.whatsapp.net`;
+
+  if (PROVIDER === 'dev') {
+    console.log(`[DEV_MODE] Simulated WhatsApp SMS to ${isJid ? rawTarget : `+${rawTarget}`}`);
     return { id: 'dev-mode', senderId: 'dev', senderLabel: 'DEV Simulator' };
   }
 
   if (PROVIDER === 'meta') {
-    return sendViaMetaApi({ to, text });
+    if (isGroup) {
+      const err = new Error('Official Meta Cloud API does not support sending to WhatsApp groups.');
+      err.status = 400;
+      throw err;
+    }
+    return sendViaMetaApi({ to: rawTarget.split('@')[0], text });
   }
 
-  // Baileys: Sequential FIFO queue + jitter + LRU rotation + onWhatsApp check + typing sim + failover
   return enqueueBaileysSend(async () => {
-    const candidates = getOrderedHealthyCandidates();
+    let candidates = getOrderedHealthyCandidates();
+    if (senderId) {
+      const preferred = candidates.filter((c) => c.sender.id === senderId);
+      const others = candidates.filter((c) => c.sender.id !== senderId);
+      candidates = [...preferred, ...others];
+    } else if (isGroup) {
+      const inGroup = candidates.filter((c) => runtimes.get(c.sender.id)?.groups.has(jid));
+      const others = candidates.filter((c) => !runtimes.get(c.sender.id)?.groups.has(jid));
+      candidates = [...inGroup, ...others];
+    }
+
     if (candidates.length === 0) {
       const err = new Error('No active WhatsApp sender available. Link a sender or wait for cooldown to reset.');
       err.status = 502;
       throw err;
     }
 
-    const jid = `${to}@s.whatsapp.net`;
     let lastError = null;
 
     for (let i = 0; i < candidates.length; i += 1) {
       const { sender, sock } = candidates[i];
       try {
-        // 1. Verify recipient is on WhatsApp (never penalize sender if recipient isn't on WA)
-        if (typeof sock.onWhatsApp === 'function') {
+        if (!isJid && typeof sock.onWhatsApp === 'function') {
           const check = await sock.onWhatsApp(jid);
           const match = Array.isArray(check) ? check[0] : null;
           if (!match?.exists) {
@@ -695,14 +990,12 @@ export async function sendWhatsAppMessage({ to, text }) {
           }
         }
 
-        // 2. Typing & presence simulation (1.5s - 3.5s)
         if (typeof sock.sendPresenceUpdate === 'function') {
           await sock.sendPresenceUpdate('composing', jid).catch(() => {});
           await sleep(randomBetween(1500, 3500));
           await sock.sendPresenceUpdate('paused', jid).catch(() => {});
         }
 
-        // 3. Deliver message
         const sent = await sock.sendMessage(jid, { text });
         recordSenderSendSuccess(sender.id);
 

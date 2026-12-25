@@ -1,4 +1,27 @@
-export type ViewId = 'overview' | 'auth' | 'apps' | 'test' | 'docs';
+export type ViewId = 'overview' | 'auth' | 'chats' | 'apps' | 'test' | 'docs';
+
+export interface WhatsAppGroup {
+  id: string;
+  name: string;
+  participantsCount: number;
+  announce: boolean;
+  restrict: boolean;
+  description: string;
+  senderId: string;
+  senderLabel: string;
+}
+
+export interface WhatsAppChat {
+  id: string;
+  name: string;
+  isGroup: boolean;
+  unreadCount: number;
+  lastMessageAt: string | null;
+  lastMessage: string;
+  participantsCount: number;
+  senderId: string;
+  senderLabel: string;
+}
 
 export type SenderState =
   | 'active'

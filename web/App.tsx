@@ -5,6 +5,7 @@ import {
   LayoutGrid,
   Lock,
   LogOut,
+  MessageSquare,
   Plus,
   RefreshCw,
   Send,
@@ -19,6 +20,7 @@ import { Toast } from './components/Toast';
 import { ApiError, apiRequest, setAdminToken } from './lib/api';
 import { TEMPLATE_PRESETS, cn } from './lib/utils';
 import { AppsView } from './views/AppsView';
+import { ChatsView } from './views/ChatsView';
 import { DocsView } from './views/DocsView';
 import { OverviewView } from './views/OverviewView';
 import { SenderAuthView } from './views/SenderAuthView';
@@ -57,6 +59,13 @@ const NAV_ITEMS: Array<{
     shortLabel: 'Numbers',
     subtitle: 'Connect 1 or more WhatsApp sender numbers',
     icon: Smartphone,
+  },
+  {
+    id: 'chats',
+    label: 'Chats & Groups',
+    shortLabel: 'Chats',
+    subtitle: 'Browse synced chats, groups & send messages',
+    icon: MessageSquare,
   },
   {
     id: 'apps',
@@ -694,6 +703,16 @@ export default function App() {
               />
             )}
 
+            {view === 'chats' && (
+              <ChatsView
+                apps={apps}
+                whatsapp={whatsapp}
+                onCreateApp={handleOpenCreate}
+                onActivityChanged={() => loadOverview(true)}
+                onCopied={showToast}
+              />
+            )}
+
             {view === 'apps' && (
               <AppsView
                 apps={apps}
@@ -733,7 +752,7 @@ export default function App() {
         {/* Simple Zero-Lag Mobile Bottom Bar */}
         <nav
           aria-label="Mobile navigation"
-          className="z-20 grid shrink-0 grid-cols-5 border-t border-zinc-200/80 bg-white px-1.5 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] md:hidden"
+          className="z-20 grid shrink-0 grid-cols-6 border-t border-zinc-200/80 bg-white px-1 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] md:hidden"
         >
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;

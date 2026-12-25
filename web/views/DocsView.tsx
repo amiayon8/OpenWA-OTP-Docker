@@ -332,9 +332,55 @@ export function DocsView({ apps, baseUrl, onCopied }: DocsViewProps) {
         <CodeCard title="200 OK Response" code={bulkResponseExample} onCopied={onCopied} />
       </section>
 
+      <section className="flex w-full min-w-0 flex-col gap-3 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-xs sm:p-5">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-700">
+              POST
+            </span>
+            <h2 className="m-0 text-[15px] font-semibold text-zinc-900">Send to Group</h2>
+          </div>
+          <p className="mt-1 break-all font-mono text-[12px] text-zinc-600">
+            /api/v1/apps/{slug}/send-group
+          </p>
+          <p className="mt-1 text-[13px] text-zinc-500">
+            Sends a message to a WhatsApp group JID (<span className="font-mono text-zinc-700">120363...@g.us</span>).
+            Fetch available group IDs via <span className="font-mono text-zinc-700">GET /api/v1/apps/{slug}/groups</span>.
+          </p>
+        </div>
+
+        <CodeCard
+          title="Request"
+          badge="POST"
+          code={[
+            `curl -X POST "${baseUrl}/api/v1/apps/${slug}/send-group" \\`,
+            `  -H "Content-Type: application/json" \\`,
+            `  -H "x-api-key: wa_live_YOUR_SECRET_KEY" \\`,
+            `  -d '{"groupId": "120363042123456789@g.us", "message": "Deployment finished!"}'`,
+          ].join('\n')}
+          onCopied={onCopied}
+        />
+      </section>
+
       <section className="w-full min-w-0 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-xs sm:p-5">
         <h2 className="m-0 text-[15px] font-semibold text-zinc-900">Other Endpoints</h2>
         <div className="mt-3 divide-y divide-zinc-100">
+          <div className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <span className="break-all font-mono text-[12.5px] font-medium text-zinc-900">
+              GET /api/v1/apps/{slug}/groups
+            </span>
+            <span className="text-[12.5px] text-zinc-500">
+              List participating WhatsApp groups &amp; member counts
+            </span>
+          </div>
+          <div className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <span className="break-all font-mono text-[12.5px] font-medium text-zinc-900">
+              GET /api/v1/apps/{slug}/chats
+            </span>
+            <span className="text-[12.5px] text-zinc-500">
+              List recent WhatsApp chats (<span className="font-mono">?type=groups|direct</span>)
+            </span>
+          </div>
           <div className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-center sm:justify-between">
             <span className="break-all font-mono text-[12.5px] font-medium text-zinc-900">
               POST /api/v1/send

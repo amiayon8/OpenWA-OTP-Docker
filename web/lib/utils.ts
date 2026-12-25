@@ -151,6 +151,7 @@ export function formatRelativeTime(iso: string | null): string {
 
 export const EVENT_META: Record<string, { label: string; tone: 'ok' | 'warn' | 'err' | 'neutral' }> = {
   sms_sent: { label: 'SMS Sent', tone: 'ok' },
+  group_sent: { label: 'Group Sent', tone: 'ok' },
   bulk_sent: { label: 'Bulk Sent', tone: 'ok' },
   send_failed: { label: 'Send Failed', tone: 'err' },
   invalid_key: { label: 'Blocked Key', tone: 'err' },

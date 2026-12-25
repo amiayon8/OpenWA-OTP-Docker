@@ -26,6 +26,40 @@ export function isValidPhone(phone) {
   return phone.length >= 10 && phone.length <= 15;
 }
 
+export function resolveTarget(rawTarget, defaultCountryCode = '91') {
+  const str = String(rawTarget || '').trim();
+  if (!str) {
+    return { ok: false, error: 'Recipient phone number or WhatsApp JID is required.' };
+  }
+  if (str.includes('@')) {
+    const validJid = /^[a-zA-Z0-9._-]+@(g\.us|s\.whatsapp\.net|lid)$/.test(str);
+    if (!validJid) {
+      return { ok: false, error: 'Invalid WhatsApp group or chat JID.' };
+    }
+    return {
+      ok: true,
+      target: str,
+      isJid: true,
+      isGroup: str.endsWith('@g.us'),
+      display: str,
+    };
+  }
+  const phone = normalizePhone(str, defaultCountryCode);
+  if (!isValidPhone(phone)) {
+    return {
+      ok: false,
+      error: 'Provide a valid mobile number (e.g. 919876543210) or group JID.',
+    };
+  }
+  return {
+    ok: true,
+    target: phone,
+    isJid: false,
+    isGroup: false,
+    display: `+${phone}`,
+  };
+}
+
 function pickRandom(items) {
   return items[crypto.randomInt(0, items.length)];
 }

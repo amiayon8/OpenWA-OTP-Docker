@@ -43,8 +43,7 @@ import {
   updateSettings,
 } from './store.js';
 import {
-  normalizePhone,
-  isValidPhone,
+  resolveTarget,
   buildSmsText,
   checkRecipientCooldown,
   startRecipientCooldown,
@@ -59,6 +58,8 @@ import {
   toggleSenderPause,
   updateSenderLabel,
   removeSender,
+  listGroups,
+  listChats,
   sendWhatsAppMessage,
 } from './whatsapp.js';
 
@@ -153,20 +154,18 @@ const authLimiter = rateLimit({
 });
 
 async function handleSendSmsForApp(targetApp, payload, res, { isAdminTest = false } = {}) {
-  const phone = normalizePhone(payload?.phone, targetApp.defaultCountryCode);
-  if (!isValidPhone(phone)) {
-    return res.status(400).json({
-      ok: false,
-      error: 'Provide a valid mobile number (e.g. 9876543210 or 919876543210).',
-    });
+  const rawTarget = payload?.to || payload?.groupId || payload?.chatId || payload?.phone;
+  const resolved = resolveTarget(rawTarget, targetApp.defaultCountryCode);
+  if (!resolved.ok) {
+    return res.status(400).json({ ok: false, error: resolved.error });
   }
 
   const settings = getSettings();
-  const cooldown = checkRecipientCooldown(phone, settings.recipientCooldownSeconds);
+  const cooldown = checkRecipientCooldown(resolved.target, settings.recipientCooldownSeconds);
   if (cooldown.limited) {
     return res.status(429).json({
       ok: false,
-      error: `Please wait ${cooldown.retryAfter}s before sending another message to this number.`,
+      error: `Please wait ${cooldown.retryAfter}s before sending another message to this recipient.`,
       retryAfter: cooldown.retryAfter,
     });
   }
@@ -184,24 +183,31 @@ async function handleSendSmsForApp(targetApp, payload, res, { isAdminTest = fals
   }
 
   try {
-    const result = await sendWhatsAppMessage({ to: phone, text: built.text });
-    startRecipientCooldown(phone, settings.recipientCooldownSeconds);
+    const result = await sendWhatsAppMessage({
+      to: resolved.target,
+      text: built.text,
+      senderId: payload?.senderId || null,
+    });
+    startRecipientCooldown(resolved.target, settings.recipientCooldownSeconds);
     recordAppStat(targetApp.id, 'sent');
     addLog({
       appId: targetApp.id,
       appName: targetApp.name,
       senderLabel: result.senderLabel || '',
-      event: 'sms_sent',
+      event: resolved.isGroup ? 'group_sent' : 'sms_sent',
       status: 'ok',
-      phone,
-      detail: `${built.text.length} chars`,
+      phone: resolved.isJid ? '' : resolved.target,
+      detail: resolved.isGroup
+        ? `Group (${built.text.length} chars)`
+        : `${built.text.length} chars`,
     });
 
     return res.json({
       ok: true,
       app: targetApp.slug,
-      to: `+${phone}`,
-      message: `Message sent to +${phone} on WhatsApp.`,
+      to: resolved.display,
+      isGroup: resolved.isGroup,
+      message: `Message sent to ${resolved.display} on WhatsApp.`,
       messageId: result.id,
       ...(isAdminTest && result.senderLabel ? { sender: result.senderLabel } : {}),
     });
@@ -213,7 +219,7 @@ async function handleSendSmsForApp(targetApp, payload, res, { isAdminTest = fals
       appName: targetApp.name,
       event: 'send_failed',
       status: 'err',
-      phone,
+      phone: resolved.isJid ? '' : resolved.target,
       detail: err?.message || 'Send error',
     });
     return res.status(status).json({
@@ -224,16 +230,21 @@ async function handleSendSmsForApp(targetApp, payload, res, { isAdminTest = fals
 }
 
 async function handleSendBulkSmsForApp(targetApp, payload, res) {
-  const rawPhones = Array.isArray(payload?.phones) ? payload.phones : [];
-  if (rawPhones.length === 0) {
+  const rawTargets = Array.isArray(payload?.targets)
+    ? payload.targets
+    : Array.isArray(payload?.phones)
+      ? payload.phones
+      : [];
+
+  if (rawTargets.length === 0) {
     return res.status(400).json({
       ok: false,
-      error: 'Provide a non-empty "phones" array.',
+      error: 'Provide a non-empty "phones" or "targets" array.',
     });
   }
 
   const limit = getBulkLimit();
-  if (rawPhones.length > limit) {
+  if (rawTargets.length > limit) {
     return res.status(400).json({
       ok: false,
       error: `Bulk requests are limited to ${limit} recipients at a time.`,
@@ -241,20 +252,20 @@ async function handleSendBulkSmsForApp(targetApp, payload, res) {
   }
 
   const settings = getSettings();
-  const uniquePhones = [];
+  const uniqueTargets = [];
   const seen = new Set();
-  for (const item of rawPhones) {
-    const phone = normalizePhone(item, targetApp.defaultCountryCode);
-    if (isValidPhone(phone) && !seen.has(phone)) {
-      seen.add(phone);
-      uniquePhones.push(phone);
+  for (const item of rawTargets) {
+    const resolved = resolveTarget(item, targetApp.defaultCountryCode);
+    if (resolved.ok && !seen.has(resolved.target)) {
+      seen.add(resolved.target);
+      uniqueTargets.push(resolved);
     }
   }
 
-  if (uniquePhones.length === 0) {
+  if (uniqueTargets.length === 0) {
     return res.status(400).json({
       ok: false,
-      error: 'No valid phone numbers found in "phones".',
+      error: 'No valid phone numbers or group JIDs found.',
     });
   }
 
@@ -274,12 +285,12 @@ async function handleSendBulkSmsForApp(targetApp, payload, res) {
   let sentCount = 0;
   let failedCount = 0;
 
-  for (const phone of uniquePhones) {
-    const cooldown = checkRecipientCooldown(phone, settings.recipientCooldownSeconds);
+  for (const item of uniqueTargets) {
+    const cooldown = checkRecipientCooldown(item.target, settings.recipientCooldownSeconds);
     if (cooldown.limited) {
       failedCount += 1;
       results.push({
-        phone: `+${phone}`,
+        to: item.display,
         ok: false,
         error: `Cooldown active (${cooldown.retryAfter}s remaining)`,
       });
@@ -287,12 +298,16 @@ async function handleSendBulkSmsForApp(targetApp, payload, res) {
     }
 
     try {
-      const result = await sendWhatsAppMessage({ to: phone, text: built.text });
-      startRecipientCooldown(phone, settings.recipientCooldownSeconds);
+      const result = await sendWhatsAppMessage({
+        to: item.target,
+        text: built.text,
+        senderId: payload?.senderId || null,
+      });
+      startRecipientCooldown(item.target, settings.recipientCooldownSeconds);
       recordAppStat(targetApp.id, 'sent');
       sentCount += 1;
       results.push({
-        phone: `+${phone}`,
+        to: item.display,
         ok: true,
         messageId: result.id,
       });
@@ -300,7 +315,7 @@ async function handleSendBulkSmsForApp(targetApp, payload, res) {
       recordAppStat(targetApp.id, 'failed');
       failedCount += 1;
       results.push({
-        phone: `+${phone}`,
+        to: item.display,
         ok: false,
         error: err?.message || 'Send error',
       });
@@ -312,13 +327,13 @@ async function handleSendBulkSmsForApp(targetApp, payload, res) {
     appName: targetApp.name,
     event: 'bulk_sent',
     status: failedCount === 0 ? 'ok' : sentCount > 0 ? 'warn' : 'err',
-    detail: `Sent ${sentCount}/${uniquePhones.length}`,
+    detail: `Sent ${sentCount}/${uniqueTargets.length}`,
   });
 
   return res.status(sentCount > 0 ? 200 : 502).json({
     ok: sentCount > 0,
     app: targetApp.slug,
-    total: uniquePhones.length,
+    total: uniqueTargets.length,
     sent: sentCount,
     failed: failedCount,
     results,
@@ -462,6 +477,35 @@ app.post('/api/v1/apps/:slug/send-bulk', enforceApiIpAllowlist, bulkLimiter, aut
   handleSendBulkSmsForApp(req.targetApp, req.body, res);
 });
 
+app.post('/api/v1/apps/:slug/send-group', enforceApiIpAllowlist, sendLimiter, authenticateAppSlug, (req, res) => {
+  handleSendSmsForApp(req.targetApp, req.body, res);
+});
+
+app.get('/api/v1/apps/:slug/groups', enforceApiIpAllowlist, authenticateAppSlug, async (req, res) => {
+  try {
+    const groups = await listGroups({
+      senderId: req.query.senderId || null,
+      refresh: req.query.refresh === '1' || req.query.refresh === 'true',
+    });
+    res.json({ ok: true, count: groups.length, groups });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: err?.message || 'Failed to fetch WhatsApp groups.' });
+  }
+});
+
+app.get('/api/v1/apps/:slug/chats', enforceApiIpAllowlist, authenticateAppSlug, async (req, res) => {
+  try {
+    const chats = await listChats({
+      senderId: req.query.senderId || null,
+      type: req.query.type || 'all',
+      refresh: req.query.refresh === '1' || req.query.refresh === 'true',
+    });
+    res.json({ ok: true, count: chats.length, chats });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: err?.message || 'Failed to fetch WhatsApp chats.' });
+  }
+});
+
 app.post('/api/v1/send', enforceApiIpAllowlist, sendLimiter, authenticateByKeyOnly, (req, res) => {
   handleSendSmsForApp(req.targetApp, req.body, res);
 });
@@ -472,6 +516,35 @@ app.post('/api/v1/send-sms', enforceApiIpAllowlist, sendLimiter, authenticateByK
 
 app.post('/api/v1/send-bulk', enforceApiIpAllowlist, bulkLimiter, authenticateByKeyOnly, (req, res) => {
   handleSendBulkSmsForApp(req.targetApp, req.body, res);
+});
+
+app.post('/api/v1/send-group', enforceApiIpAllowlist, sendLimiter, authenticateByKeyOnly, (req, res) => {
+  handleSendSmsForApp(req.targetApp, req.body, res);
+});
+
+app.get('/api/v1/groups', enforceApiIpAllowlist, authenticateByKeyOnly, async (req, res) => {
+  try {
+    const groups = await listGroups({
+      senderId: req.query.senderId || null,
+      refresh: req.query.refresh === '1' || req.query.refresh === 'true',
+    });
+    res.json({ ok: true, count: groups.length, groups });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: err?.message || 'Failed to fetch WhatsApp groups.' });
+  }
+});
+
+app.get('/api/v1/chats', enforceApiIpAllowlist, authenticateByKeyOnly, async (req, res) => {
+  try {
+    const chats = await listChats({
+      senderId: req.query.senderId || null,
+      type: req.query.type || 'all',
+      refresh: req.query.refresh === '1' || req.query.refresh === 'true',
+    });
+    res.json({ ok: true, count: chats.length, chats });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: err?.message || 'Failed to fetch WhatsApp chats.' });
+  }
 });
 
 // ---------- Protected Admin Dashboard API ----------
@@ -491,6 +564,31 @@ app.get('/api/admin/overview', requireAdminAuth, (req, res) => {
 });
 
 // Multi-Sender Pool Management
+app.get('/api/admin/groups', requireAdminAuth, async (req, res) => {
+  try {
+    const groups = await listGroups({
+      senderId: req.query.senderId || null,
+      refresh: req.query.refresh === '1' || req.query.refresh === 'true',
+    });
+    res.json({ ok: true, groups });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: err?.message || 'Failed to load groups.' });
+  }
+});
+
+app.get('/api/admin/chats', requireAdminAuth, async (req, res) => {
+  try {
+    const chats = await listChats({
+      senderId: req.query.senderId || null,
+      type: req.query.type || 'all',
+      refresh: req.query.refresh === '1' || req.query.refresh === 'true',
+    });
+    res.json({ ok: true, chats });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: err?.message || 'Failed to load chats.' });
+  }
+});
+
 app.get('/api/admin/senders', requireAdminAuth, (_req, res) => {
   res.json({ ok: true, pool: getSenderPoolSnapshot(), whatsapp: getWhatsAppStatus() });
 });
